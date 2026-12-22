@@ -1,0 +1,14 @@
+[package]
+name = "natex-latex"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+natex-core = { path = "../natex-core" }
+serde.workspace = true
+serde_json.workspace = true
+flate2.workspace = true
+regex.workspace = true
+which.workspace = true
+tracing.workspace = true
+tokio.workspace = true

@@ -1,0 +1,463 @@
+/* ==========================================================================
+   NaTexR v2 - Syntax Highlighting Layer & Theme Palettes
+   Supports all 21 NaTex themes (17 dark + light/rabbit/sakura/unicorn)
+   Zero-drift caret sync with transparent-text <textarea id="codeEditor">
+   ========================================================================== */
+
+/* Brand v2 Badge (Header, Dashboard, Splash) */
+.brand-v2-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+    font-size: 9.5px;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: 0.04em;
+    vertical-align: middle;
+    color: var(--fox-orange);
+    background: color-mix(in srgb, var(--fox-orange) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--fox-orange) 42%, transparent);
+    text-shadow: none;
+    transform: translateY(-1px);
+    user-select: none;
+}
+
+.brand-v2-badge-lg {
+    font-size: 11px;
+    padding: 2px 8px;
+    margin-left: 8px;
+    transform: translateY(-2px);
+}
+
+.splash-brand-name .brand-v2-badge {
+    font-size: 11px;
+    padding: 2px 8px;
+    margin-left: 8px;
+    transform: translateY(-4px);
+    background: color-mix(in srgb, var(--fox-orange) 18%, transparent);
+}
+
+[data-theme="light"] .brand-v2-badge,
+[data-theme="rabbit"] .brand-v2-badge,
+[data-theme="sakura"] .brand-v2-badge,
+[data-theme="unicorn"] .brand-v2-badge {
+    background: color-mix(in srgb, var(--fox-orange) 12%, var(--bg-surface));
+    border-color: color-mix(in srgb, var(--fox-orange) 45%, transparent);
+}
+
+/* Editor Overlay Stack */
+.editor-code-stack {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background-color: color-mix(in srgb, var(--bg-surface) 95%, transparent);
+}
+
+/* Active Line Bar */
+.code-active-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 23px;
+    pointer-events: none;
+    z-index: 1;
+    background: var(--syn-active-line-bg);
+    border-left: 2px solid color-mix(in srgb, var(--fox-orange) 55%, transparent);
+    opacity: 0.72;
+    will-change: transform;
+    transition: opacity 0.14s ease;
+}
+
+.editor-code-stack.editor-focused .code-active-line {
+    opacity: 1;
+}
+
+/* Highlighted Backdrop Layer (<pre id="codeHighlightLayer">) */
+#codeHighlightLayer,
+.code-highlight-layer {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    padding: 14px 16px;
+    border: none;
+    overflow: hidden;
+    pointer-events: none;
+    user-select: none;
+    z-index: 2;
+    background: transparent;
+    color: var(--syn-fg);
+    font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', 'Courier New', monospace;
+    font-size: 13.5px;
+    line-height: 23px;
+    white-space: pre-wrap;
+    word-break: normal;
+    overflow-wrap: break-word;
+    tab-size: 4;
+    box-sizing: border-box;
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "calt" 0;
+}
+
+#codeHighlightLayer code,
+.code-highlight-layer code {
+    display: block;
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+    letter-spacing: inherit;
+    word-spacing: inherit;
+    white-space: inherit;
+    word-break: inherit;
+    overflow-wrap: inherit;
+    tab-size: inherit;
+    color: inherit;
+    background: transparent;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "calt" 0;
+}
+
+/* Override base.css universal `* { font-family: ... }` so every token span
+   uses the exact same monospace metrics as <textarea id="codeEditor">. */
+#codeHighlightLayer *,
+.code-highlight-layer *,
+#editorWrapper .editor-line-measure *,
+#lineNumbers * {
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+    letter-spacing: inherit;
+    word-spacing: inherit;
+    tab-size: inherit;
+    vertical-align: baseline;
+    font-variant-ligatures: inherit;
+    font-feature-settings: inherit;
+}
+
+#codeHighlightLayer.no-wrap,
+.code-highlight-layer.no-wrap {
+    white-space: pre;
+    word-break: normal;
+    overflow-wrap: normal;
+}
+
+/* Transparent Interactive Textarea — beats themes.css & layout.css overrides cleanly */
+#editorWrapper #editorCodeStack #codeEditor,
+html[data-theme] #editorWrapper #editorCodeStack #codeEditor {
+    position: relative;
+    z-index: 3;
+    display: block;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 14px 16px;
+    border: none;
+    outline: none;
+    resize: none;
+    background: transparent !important;
+    background-color: transparent !important;
+    color: transparent !important;
+    -webkit-text-fill-color: transparent !important;
+    caret-color: var(--text-main) !important;
+    font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', 'Courier New', monospace;
+    font-size: 13.5px;
+    line-height: 23px;
+    white-space: pre-wrap;
+    word-break: normal;
+    overflow-wrap: break-word;
+    tab-size: 4;
+    box-sizing: border-box;
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "calt" 0;
+}
+
+#editorWrapper #editorCodeStack #codeEditor.no-wrap,
+html[data-theme] #editorWrapper #editorCodeStack #codeEditor.no-wrap {
+    white-space: pre !important;
+    word-break: normal !important;
+    overflow-wrap: normal !important;
+    overflow-x: auto !important;
+}
+
+#editorWrapper #editorCodeStack #codeEditor::placeholder {
+    color: var(--text-muted) !important;
+    -webkit-text-fill-color: var(--text-muted) !important;
+    opacity: 0.65;
+}
+
+#editorWrapper #editorCodeStack #codeEditor::selection {
+    background: var(--syn-selection-bg);
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+}
+
+/* Subtle active line number highlight */
+.line-numbers .line-num.active-line {
+    color: var(--fox-orange) !important;
+    text-shadow: 0 0 0.01px currentColor, 0.3px 0 0 currentColor;
+}
+
+/* Keep line-measure metrics locked identically to textarea & highlight layer */
+#editorWrapper .editor-line-measure {
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "calt" 0;
+}
+
+/* Prevent horizontal font-metric drift while giving crisp visual weight */
+.code-highlight-layer .tok-comment {
+    color: var(--syn-comment);
+    font-style: italic;
+}
+
+.code-highlight-layer .tok-env-cmd {
+    color: var(--syn-env-cmd);
+    text-shadow: 0 0 0.01px currentColor, 0.3px 0 0 currentColor;
+}
+
+.code-highlight-layer .tok-env-name {
+    color: var(--syn-env-name);
+    background: var(--syn-env-bg);
+    border-radius: 3px;
+}
+
+.code-highlight-layer .tok-heading-cmd,
+.code-highlight-layer .tok-heading-marker {
+    color: var(--syn-heading-cmd);
+    text-shadow: 0 0 0.01px currentColor, 0.35px 0 0 currentColor;
+}
+
+.code-highlight-layer .tok-heading-text {
+    color: var(--syn-heading-text);
+    text-shadow: 0 0 0.01px currentColor, 0.35px 0 0 currentColor;
+}
+
+.code-highlight-layer .tok-keyword {
+    color: var(--syn-keyword);
+    text-shadow: 0 0 0.01px currentColor, 0.25px 0 0 currentColor;
+}
+
+.code-highlight-layer .tok-command {
+    color: var(--syn-command);
+}
+
+.code-highlight-layer .tok-func {
+    color: var(--syn-func);
+}
+
+.code-highlight-layer .tok-constant {
+    color: var(--syn-constant);
+}
+
+.code-highlight-layer .tok-escape {
+    color: var(--syn-escape);
+}
+
+.code-highlight-layer .tok-math {
+    color: var(--syn-math-fg);
+    background: var(--syn-math-bg);
+    border-radius: 3px;
+}
+
+.code-highlight-layer .tok-math-delim {
+    color: var(--syn-math-delim);
+}
+
+.code-highlight-layer .tok-math-cmd {
+    color: var(--syn-math-cmd);
+}
+
+.code-highlight-layer .tok-math-op {
+    color: var(--syn-math-op);
+}
+
+.code-highlight-layer .tok-string {
+    color: var(--syn-string);
+}
+
+.code-highlight-layer .tok-number {
+    color: var(--syn-number);
+}
+
+.code-highlight-layer .tok-bracket {
+    color: var(--syn-bracket);
+}
+
+.code-highlight-layer .tok-operator {
+    color: var(--syn-operator);
+}
+
+.code-highlight-layer .tok-label {
+    color: var(--syn-label);
+    background: var(--syn-label-bg);
+    border-radius: 3px;
+}
+
+.code-highlight-layer .tok-ref {
+    color: var(--syn-ref);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--syn-ref) 45%, transparent);
+    text-underline-offset: 2px;
+}
+
+.code-highlight-layer .tok-code-fence {
+    color: var(--syn-code-fence);
+}
+
+.code-highlight-layer .tok-code-block {
+    color: var(--syn-code-fg);
+    background: var(--syn-code-bg);
+}
+
+.code-highlight-layer .tok-code-inline {
+    color: var(--syn-code-fg);
+    background: var(--syn-code-bg);
+    border-radius: 3px;
+}
+
+.code-highlight-layer .tok-bold {
+    color: var(--syn-bold);
+    text-shadow: 0 0 0.01px currentColor, 0.38px 0 0 currentColor;
+}
+
+.code-highlight-layer .tok-italic {
+    color: var(--syn-italic);
+    font-style: italic;
+}
+
+.code-highlight-layer .tok-entry-type {
+    color: var(--syn-entry-type);
+    text-shadow: 0 0 0.01px currentColor, 0.35px 0 0 currentColor;
+}
+
+.code-highlight-layer .tok-bib-key {
+    color: var(--syn-bib-key);
+    background: var(--syn-label-bg);
+    border-radius: 3px;
+}
+
+.code-highlight-layer .tok-bib-field {
+    color: var(--syn-bib-field);
+}
+
+/* ==========================================================================
+   DARK SYNTAX PALETTE (Default for all 17 dark NaTex themes)
+   ========================================================================== */
+:root {
+    --syn-fg: var(--text-main, #e5e7eb);
+    --syn-active-line-bg: color-mix(in srgb, var(--text-main) 6%, transparent);
+    --syn-selection-bg: color-mix(in srgb, var(--fox-orange) 28%, transparent);
+    --syn-comment: color-mix(in srgb, var(--text-muted) 88%, #6ee7b7 12%);
+    --syn-env-cmd: #c084fc;
+    --syn-env-name: #67e8f9;
+    --syn-env-bg: rgba(103, 232, 249, 0.10);
+    --syn-heading-cmd: var(--fox-orange, #ff8a4c);
+    --syn-heading-text: #fde68a;
+    --syn-keyword: #f472b6;
+    --syn-command: #60a5fa;
+    --syn-func: #7dd3fc;
+    --syn-constant: #fbbf24;
+    --syn-escape: #fda4af;
+    --syn-math-fg: #6ee7b7;
+    --syn-math-bg: rgba(16, 185, 129, 0.09);
+    --syn-math-delim: #34d399;
+    --syn-math-cmd: #5eead4;
+    --syn-math-op: #a7f3d0;
+    --syn-string: #a3e635;
+    --syn-number: #fdba74;
+    --syn-bracket: color-mix(in srgb, var(--text-muted) 82%, var(--text-main) 18%);
+    --syn-operator: #cbd5e1;
+    --syn-label: #fbbf24;
+    --syn-label-bg: rgba(251, 191, 36, 0.10);
+    --syn-ref: #38bdf8;
+    --syn-code-fence: #c084fc;
+    --syn-code-fg: #e2e8f0;
+    --syn-code-bg: rgba(148, 163, 184, 0.14);
+    --syn-bold: color-mix(in srgb, var(--text-main) 92%, #ffffff 8%);
+    --syn-italic: #d8b4fe;
+    --syn-entry-type: #c084fc;
+    --syn-bib-key: #fbbf24;
+    --syn-bib-field: #7dd3fc;
+}
+
+/* ==========================================================================
+   LIGHT SYNTAX PALETTE (light, rabbit, sakura, unicorn)
+   ========================================================================== */
+[data-theme="light"],
+[data-theme="rabbit"],
+[data-theme="sakura"],
+[data-theme="unicorn"] {
+    --syn-fg: var(--text-main, #1f2937);
+    --syn-active-line-bg: color-mix(in srgb, var(--fox-orange) 7%, transparent);
+    --syn-selection-bg: color-mix(in srgb, var(--fox-orange) 22%, transparent);
+    --syn-comment: #6b7280;
+    --syn-env-cmd: #7c3aed;
+    --syn-env-name: #0f766e;
+    --syn-env-bg: rgba(15, 118, 110, 0.08);
+    --syn-heading-cmd: color-mix(in srgb, var(--fox-orange) 92%, #9a3412 8%);
+    --syn-heading-text: #9a3412;
+    --syn-keyword: #be185d;
+    --syn-command: #1d4ed8;
+    --syn-func: #0369a1;
+    --syn-constant: #b45309;
+    --syn-escape: #dc2626;
+    --syn-math-fg: #047857;
+    --syn-math-bg: rgba(5, 150, 105, 0.08);
+    --syn-math-delim: #059669;
+    --syn-math-cmd: #0f766e;
+    --syn-math-op: #065f46;
+    --syn-string: #3f6212;
+    --syn-number: #c2410c;
+    --syn-bracket: #64748b;
+    --syn-operator: #475569;
+    --syn-label: #b45309;
+    --syn-label-bg: rgba(217, 119, 6, 0.10);
+    --syn-ref: #0284c7;
+    --syn-code-fence: #7c3aed;
+    --syn-code-fg: #334155;
+    --syn-code-bg: rgba(15, 23, 42, 0.06);
+    --syn-bold: #0f172a;
+    --syn-italic: #6d28d9;
+    --syn-entry-type: #7c3aed;
+    --syn-bib-key: #b45309;
+    --syn-bib-field: #0369a1;
+}
+
+/* Subtle accent harmony for pastel light themes */
+[data-theme="sakura"] {
+    --syn-active-line-bg: rgba(236, 72, 153, 0.07);
+    --syn-selection-bg: rgba(236, 72, 153, 0.18);
+    --syn-heading-text: #831843;
+}
+
+[data-theme="unicorn"] {
+    --syn-active-line-bg: rgba(139, 92, 246, 0.07);
+    --syn-selection-bg: rgba(139, 92, 246, 0.18);
+    --syn-heading-text: #4c1d95;
+}
+
+[data-theme="rabbit"] {
+    --syn-active-line-bg: color-mix(in srgb, var(--fox-orange) 8%, transparent);
+    --syn-heading-text: #7c2d12;
+}
+
+/* Highlight flash when jumping from PDF/SVG preview to code (double-click) */
+@keyframes nxJumpFlash {
+    0%   { background: color-mix(in srgb, var(--fox-orange) 38%, transparent); box-shadow: inset 3px 0 0 var(--fox-orange); }
+    65%  { background: color-mix(in srgb, var(--fox-orange) 22%, transparent); box-shadow: inset 3px 0 0 var(--fox-orange); }
+    100% { background: color-mix(in srgb, var(--fox-orange) 9%, transparent); box-shadow: inset 2px 0 0 transparent; }
+}
+
+.nx-jump-flash {
+    animation: nxJumpFlash 1.2s ease-out forwards !important;
+}

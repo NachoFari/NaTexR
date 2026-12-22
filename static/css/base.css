@@ -1,0 +1,178 @@
+/* ==========================================================================
+   NaTex Studio - Base Styles, Resets & Root Variables
+   ========================================================================== */
+
+/* Tema Fox Orange NaTex - Edición Profesional */
+:root {
+    --bg-dark: #101116;
+    --bg-surface: #181a24;
+    --bg-elevated: #222533;
+    --border-color: #2a2e40;
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --fox-orange: #FF6B35;
+    --fox-orange-hover: #ff7e4a;
+    --fox-orange-glow: rgba(255, 107, 53, 0.3);
+    --on-accent: #ffffff;
+    --text-main: #f3f4f8;
+    --text-muted: #9499ad;
+    --success: #10B981;
+    --error: #EF4444;
+
+    /* Layout & Layering Tokens */
+    --header-height: 54px;
+    --z-canvas: 0;
+    --z-workspace: 5;
+    --z-home: 15;
+    --z-drawer: 60;
+    --z-topbar: 100;
+    --z-dropdown: 200;
+    --z-modal: 1000;
+
+    /* Theme-aware Scrollbars */
+    --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.3);
+}
+
+* { 
+    box-sizing: border-box; 
+    margin: 0; 
+    padding: 0; 
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; 
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+    background: color-mix(in srgb, var(--fox-orange) 32%, transparent);
+    color: var(--text-main);
+}
+
+/* Crisp Accessibility Focus Ring */
+:focus-visible {
+    outline: 2px solid var(--fox-orange);
+    outline-offset: 2px;
+}
+
+#codeEditor:focus-visible,
+.find-input:focus-visible,
+.dialog-modal-input:focus-visible,
+.projects-search-input:focus-visible,
+.math-formula-textarea:focus-visible,
+.pdf-page-input:focus-visible,
+.excel-cell-input:focus-visible {
+    outline: none;
+}
+
+/* Scrollbars Modernos y Sutiles */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+}
+
+body {
+    background-color: var(--bg-dark);
+    color: var(--text-main);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+
+/* Efecto Destello al saltar a una línea */
+@keyframes lineJumpFlash {
+    0% { background: rgba(56, 189, 248, 0.35); }
+    100% { background: transparent; }
+}
+.editor-flash-highlight {
+    animation: lineJumpFlash 1.2s ease-out;
+}
+
+/* NaTexR Crimson Red 'R' Branding */
+.brand-r {
+    color: #EF4444;
+    text-shadow: 0 0 12px rgba(239, 68, 68, 0.45);
+    font-weight: 900;
+    letter-spacing: -0.02em;
+}
+.splash-brand-name .brand-r {
+    text-shadow: 0 0 18px rgba(239, 68, 68, 0.55);
+}
+
+/* ==========================================================================
+   SOPORTE DE TEMAS (Modo Claro & Custom)
+   ========================================================================== */
+[data-theme="light"] {
+    --bg-dark: #f4f5f8;
+    --bg-surface: #ffffff;
+    --bg-elevated: #e9ecef;
+    --border-color: #d1d5db;
+    --border-subtle: rgba(15, 23, 42, 0.08);
+    --text-main: #1f2937;
+    --text-muted: #6b7280;
+    --scrollbar-thumb: rgba(15, 23, 42, 0.2);
+    --scrollbar-thumb-hover: rgba(15, 23, 42, 0.36);
+}
+
+
+/* Animaciones Globales */
+@keyframes modalContentPop {
+    from { opacity: 0; transform: scale(0.96) translateY(6px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes dropdownPop {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes offlinePulse {
+    0% { opacity: 0.35; transform: scale(0.9); }
+    50% { opacity: 1; transform: scale(1.15); }
+    100% { opacity: 0.35; transform: scale(0.9); }
+}
+
+@keyframes toastIn {
+    from { transform: translateX(120%); opacity: 0; }
+    to { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes toastOut {
+    from { transform: translateX(0); opacity: 0; }
+    to { transform: translateX(120%); opacity: 0; }
+}
+
+/* Ocultar controles específicos del editor en la vista Inicio */
+body.view-home .editor-only-control {
+    display: none !important;
+}
+
+
+.hidden { display: none !important; }
+
+/* Respect Reduced Motion Preferences */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+    #natexThemeEffectsCanvas {
+        opacity: 0.12 !important;
+    }
+}

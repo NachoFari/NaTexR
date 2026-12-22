@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="fox">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NaTexR v2 — Vista Previa</title>
+<link rel="icon" href="/static/img/logo_64.png">
+<link rel="stylesheet" href="/static/css/natex.css">
+<script src="/static/js/icons.js"></script>
+<script src="/static/vendor/pdfjs/pdf.min.js"></script>
+<style>
+  html, body { height: 100%; margin: 0; overflow: hidden; background: var(--bg-dark); color: var(--text-main); }
+  .pop-shell { display: flex; flex-direction: column; height: 100vh; }
+  .pop-bar {
+    height: 44px; flex-shrink: 0; padding: 0 12px; display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; background: var(--bg-surface); border-bottom: 1px solid var(--border-color);
+  }
+  .pop-left, .pop-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .pop-brand { font-weight: 800; font-size: 13px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .pop-proj { font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
+  .pop-btn {
+    display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px;
+    border-radius: 7px; border: 1px solid var(--border-color); background: var(--bg-elevated);
+    color: var(--text-main); font-size: 11.5px; font-weight: 600; cursor: pointer;
+  }
+  .pop-btn:hover { border-color: var(--fox-orange); }
+  .pop-btn-accent { background: var(--fox-orange); color: var(--on-accent, #fff); border-color: transparent; }
+  .pop-stage { flex: 1; overflow: auto; padding: 20px 18px 36px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .pop-page {
+    background: #fff; border-radius: 4px; box-shadow: 0 8px 28px rgba(0,0,0,.35); overflow: hidden; flex-shrink: 0; cursor: text;
+  }
+  .pop-page svg, .pop-page canvas { display: block; width: 100%; height: auto; }
+  .pop-stage[data-paper-mode="tinted"] .pop-page { filter: sepia(0.14) saturate(1.05); }
+  .pop-stage[data-paper-mode="night"] .pop-page { filter: invert(0.9) hue-rotate(180deg); }
+  .pop-empty { margin: auto; text-align: center; color: var(--text-muted); font-size: 13px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .pop-zoom-label { font-size: 11.5px; font-weight: 700; min-width: 40px; text-align: center; color: var(--text-main); }
+</style>
+</head>
+<body>
+<div class="pop-shell">
+  <header class="pop-bar">
+    <div class="pop-left">
+      <div class="pop-brand">
+        <img src="/static/img/logo_32.png" alt="NaTexR" width="20" height="20" style="border-radius:4px;">
+        <span>NaTex<span class="brand-r">R</span></span>
+        <span class="brand-v2-badge">v2</span>
+      </div>
+      <span class="pop-proj" id="popProjLabel">Vista Previa</span>
+    </div>
+    <div class="pop-right">
+      <button class="pop-btn" id="btnPopPaper" title="Modo de papel"><span data-icon="contrast" data-icon-size="14"></span></button>
+      <button class="pop-btn" id="btnPopZoomOut" title="Alejar"><span data-icon="zoomOut" data-icon-size="14"></span></button>
+      <span class="pop-zoom-label" id="popZoomLabel">100%</span>
+      <button class="pop-btn" id="btnPopZoomIn" title="Acercar"><span data-icon="zoomIn" data-icon-size="14"></span></button>
+      <button class="pop-btn pop-btn-accent" id="btnPopDock" title="Reacoplar vista previa al editor">
+        <span data-icon="sidebar" data-icon-size="14"></span><span>Reacoplar</span>
+      </button>
+    </div>
+  </header>
+  <main class="pop-stage" id="popStage" data-paper-mode="classic">
+    <div class="pop-empty" id="popEmpty">
+      <span data-icon="fileText" data-icon-size="28"></span>
+      <span>Esperando compilación desde el editor...</span>
+    </div>
+  </main>
+</div>
+<script>
+const params = new URLSearchParams(window.location.search);
+let projName = params.get('name') || '';
+let openFile = params.get('file') || 'main.tex';
+let zoomPct = parseInt(localStorage.getItem('natex_pop_zoom') || '100', 10) || 100;
+let paperMode = localStorage.getItem('natex_pdf_paper_mode') || 'classic';
+if (params.get('theme')) document.documentElement.setAttribute('data-theme', params.get('theme'));
+
+const stage = document.getElementById('popStage');
+const projLabel = document.getElementById('popProjLabel');
+const zoomLabel = document.getElementById('popZoomLabel');
+const emptyEl = document.getElementById('popEmpty');
+stage.setAttribute('data-paper-mode', paperMode);
+zoomLabel.textContent = zoomPct + '%';
+if (projName) projLabel.textContent = projName.replace(/_/g, ' ') + ' · ' + openFile;
+
+const ch = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('natex_preview_sync') : null;
+
+function applyZoom() {
+  zoomLabel.textContent = zoomPct + '%';
+  localStorage.setItem('natex_pop_zoom', String(zoomPct));
+  const avail = Math.max(260, (stage.clientWidth || 720) - 40);
+  const target = Math.round(Math.min(780, avail) * (zoomPct / 100));
+  stage.querySelectorAll('.pop-page').forEach(p => { p.style.width = target + 'px'; });
+}
+
+function renderSvgPages(pages) {
+  if (!Array.isArray(pages) || !pages.length) return;
+  if (emptyEl) emptyEl.style.display = 'none';
+  const prevTop = stage.scrollTop;
+  const existing = stage.querySelectorAll('.pop-page[data-kind="svg"]');
+  stage.querySelectorAll('.pop-page[data-kind="pdf"]').forEach(el => el.remove());
+  for (let i = 0; i < pages.length; i++) {
+    let card = existing[i];
+    if (!card) {
+      card = document.createElement('div');
+      card.className = 'pop-page';
+      card.setAttribute('data-kind', 'svg');
+      stage.appendChild(card);
+    }
+    const pageNum = i + 1;
+    card.innerHTML = pages[i];
+    card.title = 'Doble clic para saltar al código';
+    card.ondblclick = (ev) => {
+      const r = card.getBoundingClientRect();
+      if (!r.width || !r.height || !ch) return;
+      ch.postMessage({
+        type: 'jump',
+        engine: 'typst',
+        project: projName,
+        page: pageNum,
+        xRatio: (ev.clientX - r.left) / r.width,
+        yRatio: (ev.clientY - r.top) / r.height,
+        totalPages: pages.length
+      });
+    };
+  }
+  const allSvg = stage.querySelectorAll('.pop-page[data-kind="svg"]');
+  for (let j = pages.length; j < allSvg.length; j++) allSvg[j].remove();
+  applyZoom();
+  stage.scrollTop = prevTop;
+}
+
+async function renderPdfUrl(url) {
+  if (!window.pdfjsLib || !url) return;
+  try {
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdfjs/pdf.worker.min.js';
+    const doc = await window.pdfjsLib.getDocument(url).promise;
+    const prevTop = stage.scrollTop;
+    const frag = document.createDocumentFragment();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (let p = 1; p <= doc.numPages; p++) {
+      const page = await doc.getPage(p);
+      const vp1 = page.getViewport({ scale: 1.0 });
+      const vp = page.getViewport({ scale: 1.65 * dpr });
+      const card = document.createElement('div');
+      card.className = 'pop-page';
+      card.setAttribute('data-kind', 'pdf');
+      card.title = 'Doble clic para saltar al código';
+      const cv = document.createElement('canvas');
+      cv.width = Math.floor(vp.width);
+      cv.height = Math.floor(vp.height);
+      card.appendChild(cv);
+      card.ondblclick = (ev) => {
+        const r = cv.getBoundingClientRect();
+        if (!r.width || !r.height || !ch) return;
+        ch.postMessage({
+          type: 'jump',
+          engine: openFile.toLowerCase().endsWith('.typ') ? 'typst' : 'latex',
+          project: projName,
+          file: openFile,
+          page: p,
+          xPt: ((ev.clientX - r.left) / r.width) * vp1.width,
+          yPt: ((ev.clientY - r.top) / r.height) * vp1.height,
+          xRatio: (ev.clientX - r.left) / r.width,
+          yRatio: (ev.clientY - r.top) / r.height,
+          totalPages: doc.numPages
+        });
+      };
+      frag.appendChild(card);
+      await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+    }
+    stage.querySelectorAll('.pop-page').forEach(el => el.remove());
+    if (emptyEl) emptyEl.style.display = 'none';
+    stage.appendChild(frag);
+    applyZoom();
+    stage.scrollTop = prevTop;
+  } catch (err) {
+    console.warn('Preview PDF error:', err);
+  }
+}
+
+if (ch) {
+  ch.onmessage = (ev) => {
+    const m = ev.data || {};
+    if (m.project) {
+      projName = m.project;
+      openFile = m.file || openFile;
+      projLabel.textContent = projName.replace(/_/g, ' ') + ' · ' + openFile;
+    }
+    if (m.theme) document.documentElement.setAttribute('data-theme', m.theme);
+    if (m.type === 'svg' && Array.isArray(m.pages)) renderSvgPages(m.pages);
+    if (m.type === 'pdf' && m.url) renderPdfUrl(m.url);
+    if (m.type === 'state' && m.theme) document.documentElement.setAttribute('data-theme', m.theme);
+  };
+  ch.postMessage({ type: 'ready' });
+}
+
+document.getElementById('btnPopZoomIn').onclick = () => { zoomPct = Math.min(250, zoomPct + 15); applyZoom(); };
+document.getElementById('btnPopZoomOut').onclick = () => { zoomPct = Math.max(50, zoomPct - 15); applyZoom(); };
+stage.addEventListener('wheel', (e) => {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault();
+  zoomPct = Math.max(50, Math.min(250, zoomPct + (e.deltaY < 0 ? 10 : -10)));
+  applyZoom();
+}, { passive: false });
+document.getElementById('btnPopPaper').onclick = () => {
+  const order = ['classic', 'tinted', 'night'];
+  paperMode = order[(order.indexOf(paperMode) + 1) % order.length];
+  stage.setAttribute('data-paper-mode', paperMode);
+  localStorage.setItem('natex_pdf_paper_mode', paperMode);
+};
+document.getElementById('btnPopDock').onclick = async () => {
+  if (ch) ch.postMessage({ type: 'dock' });
+  await fetch('/api/system/close_preview', { method: 'POST' }).catch(() => {});
+  window.close();
+};
+
+// Carga inicial del PDF existente si ya está compilado
+if (projName) {
+  const pdfFile = openFile.replace(/\.(tex|typ)$/i, '.pdf');
+  renderPdfUrl(`/api/pdf?name=${encodeURIComponent(projName)}&file=${encodeURIComponent(pdfFile)}&t=${Date.now()}`);
+}
+if (typeof hydrateIcons === 'function') hydrateIcons(document);
+</script>
+</body>
+</html>

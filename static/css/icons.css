@@ -1,0 +1,401 @@
+/* ==========================================================================
+   NaTexR Studio — Custom Inline SVG Icon System Styles
+   Automatically inherits currentColor across all 21 dark and light themes.
+   ========================================================================== */
+
+.nx-icon {
+    display: inline-block;
+    vertical-align: -0.18em;
+    flex-shrink: 0;
+    pointer-events: none;
+    transition: color 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
+}
+
+.nx-icon-slot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    line-height: 1;
+}
+
+/* Sizing utilities */
+.nx-12 { width: 12px; height: 12px; }
+.nx-14 { width: 14px; height: 14px; }
+.nx-16 { width: 16px; height: 16px; }
+.nx-18 { width: 18px; height: 18px; }
+.nx-20 { width: 20px; height: 20px; }
+.nx-24 { width: 24px; height: 24px; }
+.nx-28 { width: 28px; height: 28px; }
+
+/* Subtle semantic tint helpers (respect theme variables) */
+.nx-icon-latex {
+    color: var(--text-muted);
+}
+
+.nx-icon-typst {
+    color: #239dad;
+}
+
+[data-theme="rabbit"] .nx-icon-typst,
+[data-theme="light"] .nx-icon-typst,
+[data-theme="sakura"] .nx-icon-typst,
+[data-theme="unicorn"] .nx-icon-typst,
+[data-theme="bee"] .nx-icon-typst,
+[data-theme="maple"] .nx-icon-typst {
+    color: #0e7490;
+}
+
+.nx-icon-ok {
+    color: #10b981;
+}
+
+.nx-icon-err {
+    color: #ef4444;
+}
+
+.nx-icon-warn {
+    color: #f59e0b;
+}
+
+.nx-icon-accent {
+    color: var(--fox-orange);
+}
+
+.nx-icon-muted {
+    color: var(--text-muted);
+}
+
+/* Crisp spin animation for compiling/loading icons */
+@keyframes nxSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+.nx-spin {
+    animation: nxSpin 0.9s linear infinite;
+}
+
+/* Fine alignment for menu items, buttons, tabs, and headers */
+.menu-btn > span,
+.dropdown-item,
+.btn-secondary-compact,
+.btn-primary-compact,
+.btn-accent-compact,
+.dash-quick-link,
+.dash-btn-outline,
+.dash-btn-cta,
+.dash-section-label,
+.dash-prev-btn-open,
+.btn-synctex,
+.pill-btn,
+.math-tool-btn,
+.math-cat-btn,
+.find-icon-btn,
+.btn-row-action,
+.btn-sidebar-icon,
+.pdf-tool-btn,
+.btn-pdf-recompile,
+.live-preview-pill,
+.template-choice-icon,
+.engine-choice-icon,
+.settings-nav-icon,
+.update-banner-icon,
+.editor-file-tab > span:first-child,
+.pane-title,
+.sidebar-title,
+.sidebar-section-title,
+.metric-item,
+.modal-header h3,
+.dialog-modal-title,
+.settings-pane-header h4,
+.settings-label,
+.math-title > span:first-child,
+.math-section-lbl,
+.gallery-modal-project-tag,
+.gallery-btn-action,
+.gallery-modal-btn-action,
+.btn-copy-latex,
+.file-context-item,
+.template-icon,
+.theme-card-option > span:first-child,
+.dash-tags-filter-label {
+    gap: 5px;
+}
+
+.menu-btn > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.dropdown-item > .nx-icon-slot:first-child {
+    width: 16px;
+    color: var(--text-muted);
+    margin-right: 2px;
+}
+
+.dropdown-item:hover > .nx-icon-slot:first-child {
+    color: var(--fox-orange);
+}
+
+.btn-accent-compact .nx-icon,
+.btn-primary-compact .nx-icon,
+.dash-btn-cta .nx-icon,
+.dash-prev-btn-open .nx-icon {
+    vertical-align: middle;
+}
+
+.btn-secondary-compact,
+.btn-primary-compact,
+.dash-quick-link,
+.dash-btn-outline,
+.btn-synctex,
+.btn-pdf-recompile,
+.btn-sidebar-icon,
+.pdf-tool-btn,
+.btn-row-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.tab-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.btn-sidebar-icon {
+    position: relative;
+}
+
+.file-tree-item .file-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+}
+
+.file-tree-item .folder-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+}
+
+.sidebar-section-title .toggle-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.16s ease;
+}
+
+.sidebar-section-title.collapsed .toggle-icon {
+    transform: rotate(-90deg);
+}
+
+.template-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    margin: 0 auto 8px auto;
+    background: color-mix(in srgb, var(--fox-orange) 12%, var(--bg-elevated));
+    color: var(--fox-orange);
+    border: 1px solid color-mix(in srgb, var(--fox-orange) 22%, var(--border-subtle));
+}
+
+.engine-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.engine-pill-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.pdf-status-ok {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.dash-prev-empty-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    opacity: 0.65;
+}
+
+.dash-prev-loading {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.dash-tags-filter-label {
+    display: inline-flex;
+    align-items: center;
+}
+
+.metric-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.sidebar-drop-icon,
+.drop-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--fox-orange);
+}
+
+.lang-code-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 4px;
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    line-height: 1;
+    background: color-mix(in srgb, var(--fox-orange) 16%, var(--bg-elevated));
+    color: var(--fox-orange);
+    border: 1px solid color-mix(in srgb, var(--fox-orange) 32%, transparent);
+}
+
+.engine-choice-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    color: var(--fox-orange);
+}
+
+.engine-choice-card[data-engine="typst"] .engine-choice-icon {
+    color: #239dad;
+}
+
+.settings-nav-icon,
+.update-banner-icon,
+.template-choice-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.update-banner-icon {
+    color: var(--fox-orange);
+}
+
+.template-choice-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--fox-orange) 12%, var(--bg-elevated));
+    color: var(--fox-orange);
+}
+
+.projects-table th .nx-icon {
+    vertical-align: -0.15em;
+    margin-left: 2px;
+    opacity: 0.85;
+}
+
+.gallery-btn-action,
+.gallery-modal-btn-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.gallery-modal-project-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.gallery-insert-hint {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+}
+
+.file-context-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.editor-file-tab > span:first-child {
+    display: inline-flex;
+    align-items: center;
+}
+
+.pane-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.projects-search-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.live-preview-pill > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.dash-section-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.settings-pane-header h4 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.settings-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.modal-header h3,
+.dialog-modal-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.math-title > span:first-child,
+.math-section-lbl {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}

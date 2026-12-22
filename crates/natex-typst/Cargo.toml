@@ -1,0 +1,13 @@
+[package]
+name = "natex-typst"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+natex-core = { path = "../natex-core" }
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+which.workspace = true
+tracing.workspace = true
+tokio.workspace = true

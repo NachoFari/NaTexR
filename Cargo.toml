@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/natex-core",
+    "crates/natex-latex",
+    "crates/natex-typst",
+    "crates/natex-server",
+]
+
+[workspace.package]
+version = "2.0.0-alpha.1"
+edition = "2021"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.7", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+regex = "1"
+base64 = "0.22"
+mime_guess = "2"
+walkdir = "2"
+which = "7"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+open = "5"
+chrono = "0.4"

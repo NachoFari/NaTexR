@@ -1,0 +1,18 @@
+# Rust build artifacts
+/target/
+*.exe
+WebView2Loader.dll
+
+# Bundled compilers & external binaries (too large for Git; distributed via Releases)
+/compiler/
+/tools/
+
+# Local user data & secrets
+/projects/
+config.json
+config.json.bak
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

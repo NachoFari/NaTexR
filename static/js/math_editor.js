@@ -2645,7 +2645,9 @@ function renderMathFormulaLive() {
             }
         }
     } else {
-        const safe = typeof escapeHtml === 'function' ? escapeHtml(code) : code;
+        const safe = typeof escapeHtml === 'function'
+            ? escapeHtml(code)
+            : String(code ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         formulaPreview.innerHTML = `<code>${safe}</code>`;
     }
 }
@@ -2767,7 +2769,9 @@ function renderCategory(cat, query = '') {
         sections = mathDatabase[targetKey] || mathDatabase[cat] || [];
     }
 
-    const esc = typeof escapeHtml === 'function' ? escapeHtml : (s) => s;
+    const esc = typeof escapeHtml === 'function'
+        ? escapeHtml
+        : (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
     sections.forEach(sec => {
         const filteredItems = sec.items.filter(item => {

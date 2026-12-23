@@ -1,5 +1,5 @@
 #define MyAppName "NaTexR"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "NachoFari"
 #define MyAppURL "https://github.com/NachoFari/NaTexR"
 #define MyAppExeName "NaTexR.exe"

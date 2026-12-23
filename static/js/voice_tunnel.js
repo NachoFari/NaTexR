@@ -356,12 +356,22 @@ function initVoiceDictate() {
                         });
                     }
                 } else {
-                    if (loading) loading.innerHTML = `<p style="color:#EF4444;">${data.error || 'Error al reiniciar túnel'}</p>`;
+                    if (loading) {
+                        const errP = document.createElement('p');
+                        errP.style.color = '#EF4444';
+                        errP.textContent = data.error || 'Error al reiniciar túnel';
+                        loading.replaceChildren(errP);
+                    }
                 }
             } catch (err) {
                 btnRestart.disabled = false;
                 btnRestart.innerHTML = originalHtml;
-                if (loading) loading.innerHTML = `<p style="color:#EF4444;">Error: ${err.message}</p>`;
+                if (loading) {
+                    const errP = document.createElement('p');
+                    errP.style.color = '#EF4444';
+                    errP.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+                    loading.replaceChildren(errP);
+                }
             }
         };
     }
@@ -393,7 +403,8 @@ async function openVoiceDictateModal() {
         } else if (data.local_ip && data.local_ip !== '127.0.0.1') {
             targetUrl = `http://${data.local_ip}:${data.port || 5000}/voice`;
             if (badge) {
-                badge.innerHTML = (typeof window.natexIcon === 'function' ? window.natexIcon('wifi', 12) + ' ' : '') + `Wi-Fi Local (IP: ${data.local_ip})`;
+                badge.innerHTML = typeof window.natexIcon === 'function' ? window.natexIcon('wifi', 12) + ' ' : '';
+                badge.appendChild(document.createTextNode(`Wi-Fi Local (IP: ${String(data.local_ip)})`));
                 badge.style.background = 'rgba(255, 107, 53, 0.15)';
                 badge.style.color = '#FF6B35';
             }
@@ -461,10 +472,20 @@ async function openShareModal() {
                 });
             }
         } else {
-            if (loading) loading.innerHTML = `<p style="color:#EF4444;">${data.error || 'Error al conectar túnel'}</p>`;
+            if (loading) {
+                const errP = document.createElement('p');
+                errP.style.color = '#EF4444';
+                errP.textContent = data.error || 'Error al conectar túnel';
+                loading.replaceChildren(errP);
+            }
         }
     } catch (err) {
-        if (loading) loading.innerHTML = `<p style="color:#EF4444;">Error de conexión: ${err.message}</p>`;
+        if (loading) {
+            const errP = document.createElement('p');
+            errP.style.color = '#EF4444';
+            errP.textContent = 'Error de conexión: ' + (err && err.message ? err.message : String(err));
+            loading.replaceChildren(errP);
+        }
     }
 }
 

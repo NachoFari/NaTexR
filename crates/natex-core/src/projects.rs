@@ -12,13 +12,9 @@ use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use walkdir::WalkDir;
-
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 
 const IGNORED_AUX_SUFFIXES: &[&str] = &[
     ".pdf",
@@ -36,6 +32,12 @@ const IGNORED_AUX_SUFFIXES: &[&str] = &[
 ];
 
 const IMAGE_EXTENSIONS: &[&str] = &[".png", ".jpg", ".jpeg", ".svg", ".webp", ".gif"];
+
+pub(crate) const MAX_PROJECT_NAME_CHARS: usize = 120;
+pub(crate) const MAX_REL_PATH_CHARS: usize = 220;
+pub(crate) const MAX_SEGMENT_CHARS: usize = 100;
+const MAX_COPY_DEPTH: usize = 16;
+const MAX_COPY_BYTES: u64 = 200 * 1024 * 1024;
 
 /// Errors returned by `natex-core` operations.
 #[derive(Debug)]
@@ -108,6 +110,7 @@ pub struct ProjectDetails {
     pub engine: EngineKind,
     pub latex_compiler: LatexCompiler,
     pub tags: Vec<String>,
+    pub folder: String,
     pub mtime: f64,
     pub lines: usize,
     pub files: usize,
@@ -216,8 +219,122 @@ pub(crate) fn is_ignored_file(name: &str) -> bool {
 }
 
 fn is_main_entrypoint(rel_path: &str) -> bool {
-    let norm = rel_path.replace('\\', "/");
-    norm == "main.tex" || norm == "main.typ"
+    let mut norm = rel_path.trim().replace('\\', "/");
+    loop {
+        if let Some(rest) = norm.strip_prefix("./") {
+            norm = rest.to_string();
+        } else if let Some(rest) = norm.strip_prefix('/') {
+            norm = rest.to_string();
+        } else {
+            break;
+        }
+    }
+    let lower = norm.to_ascii_lowercase();
+    lower == "main.tex" || lower == "main.typ"
+}
+
+/// Returns `true` if `rel_path` targets hidden project metadata or dotfiles such as
+/// `.natex.json`, `.history`, `.history/...`, `.git`, `.git/...`, or any dot-prefixed segment.
+pub fn is_hidden_project_meta_path(rel_path: &str) -> bool {
+    let norm = rel_path.trim().replace('\\', "/");
+    let trimmed = norm.trim_matches('/');
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed
+        .split('/')
+        .filter(|seg| !seg.is_empty() && *seg != ".")
+        .any(|seg| seg.starts_with('.'))
+}
+
+pub(crate) fn has_invalid_segment_edge(segment: &str) -> bool {
+    segment.ends_with('.') || segment.ends_with(' ')
+}
+
+pub(crate) fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn reject_symlinks_under(base: &Path, target: &Path) -> Result<(), CoreError> {
+    let Ok(rel) = target.strip_prefix(base) else {
+        return Ok(());
+    };
+    let mut cur = base.to_path_buf();
+    for comp in rel.components() {
+        cur.push(comp);
+        if let Ok(meta) = fs::symlink_metadata(&cur) {
+            if is_symlink_or_reparse(&meta) {
+                return Err(CoreError::InvalidPath(
+                    "Symlink or junction detected in path".to_string(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn ensure_canonical_containment(
+    root: &Path,
+    target: &Path,
+    disallow_equal_when_exists: bool,
+) -> Result<(), CoreError> {
+    let Ok(canon_root) = root.canonicalize() else {
+        return Ok(());
+    };
+
+    // Walk up to the nearest existing filesystem entry (using symlink_metadata so broken symlinks aren't skipped).
+    let mut probe = target;
+    let mut exact_exists = false;
+    loop {
+        match fs::symlink_metadata(probe) {
+            Ok(meta) => {
+                if is_symlink_or_reparse(&meta) {
+                    return Err(CoreError::InvalidPath(
+                        "Symlink or junction detected in path".to_string(),
+                    ));
+                }
+                if probe == target {
+                    exact_exists = true;
+                }
+                break;
+            }
+            Err(_) => {
+                let Some(parent) = probe.parent() else {
+                    return Ok(());
+                };
+                if parent == probe || parent.as_os_str().is_empty() {
+                    return Ok(());
+                }
+                probe = parent;
+            }
+        }
+    }
+
+    if let Ok(canon_ancestor) = probe.canonicalize() {
+        if !canon_ancestor.starts_with(&canon_root) {
+            return Err(CoreError::InvalidPath(
+                "Path escapes allowed directory".to_string(),
+            ));
+        }
+        if disallow_equal_when_exists && exact_exists && canon_ancestor == canon_root {
+            return Err(CoreError::InvalidPath(
+                "Project path escapes projects directory".to_string(),
+            ));
+        }
+    }
+
+    Ok(())
 }
 
 fn file_mtime_secs(path: &Path) -> f64 {
@@ -238,7 +355,7 @@ fn default_starter_code(engine: EngineKind) -> &'static str {
     }
 }
 
-fn is_windows_reserved_name(segment: &str) -> bool {
+pub(crate) fn is_windows_reserved_name(segment: &str) -> bool {
     let base = segment.split('.').next().unwrap_or(segment);
     let upper = base.trim_end().to_ascii_uppercase();
     matches!(
@@ -247,6 +364,9 @@ fn is_windows_reserved_name(segment: &str) -> bool {
             | "PRN"
             | "AUX"
             | "NUL"
+            | "CONIN$"
+            | "CONOUT$"
+            | "CLOCK$"
             | "COM1"
             | "COM2"
             | "COM3"
@@ -269,7 +389,8 @@ fn is_windows_reserved_name(segment: &str) -> bool {
 }
 
 /// Validates and resolves a project directory and optional relative file path inside `projects_dir`,
-/// preventing path traversal (`..`, leading `/` or `\`, drive prefixes, colons, reserved Windows names, and symlink escapes).
+/// preventing path traversal (`..`, leading `/` or `\`, leading `-`, drive prefixes, colons,
+/// trailing dots/spaces, reserved Windows names, excessive lengths, and symlink/junction escapes).
 pub fn resolve_safe_project_path(
     projects_dir: &Path,
     proj_name: &str,
@@ -277,12 +398,15 @@ pub fn resolve_safe_project_path(
 ) -> Result<(PathBuf, Option<PathBuf>), CoreError> {
     let trimmed_proj = proj_name.trim();
     if trimmed_proj.is_empty()
+        || trimmed_proj.chars().count() > MAX_PROJECT_NAME_CHARS
         || trimmed_proj.starts_with('/')
         || trimmed_proj.starts_with('\\')
+        || trimmed_proj.starts_with('-')
         || trimmed_proj.contains('/')
         || trimmed_proj.contains('\\')
         || trimmed_proj.contains(':')
         || trimmed_proj.contains('\0')
+        || has_invalid_segment_edge(trimmed_proj)
         || is_windows_reserved_name(trimmed_proj)
     {
         return Err(CoreError::InvalidPath(format!(
@@ -302,15 +426,9 @@ pub fn resolve_safe_project_path(
 
     let proj_dir = projects_dir.join(trimmed_proj);
 
-    // If projects_dir and proj_dir already exist on disk, verify canonical containment.
-    if let (Ok(canon_root), Ok(canon_proj)) = (projects_dir.canonicalize(), proj_dir.canonicalize())
-    {
-        if !canon_proj.starts_with(&canon_root) || canon_proj == canon_root {
-            return Err(CoreError::InvalidPath(
-                "Project path escapes projects directory".to_string(),
-            ));
-        }
-    }
+    // Reject symlinks/junctions and verify canonical containment even for non-existent targets.
+    reject_symlinks_under(projects_dir, &proj_dir)?;
+    ensure_canonical_containment(projects_dir, &proj_dir, true)?;
 
     let Some(raw_rel) = rel_file else {
         return Ok((proj_dir, None));
@@ -321,6 +439,11 @@ pub fn resolve_safe_project_path(
         return Err(CoreError::InvalidPath(
             "Relative file path cannot be empty".to_string(),
         ));
+    }
+    if clean_rel.chars().count() > MAX_REL_PATH_CHARS {
+        return Err(CoreError::InvalidPath(format!(
+            "Relative file path exceeds maximum length ({MAX_REL_PATH_CHARS} chars)"
+        )));
     }
 
     let mut target_rel = PathBuf::new();
@@ -333,7 +456,16 @@ pub fn resolve_safe_project_path(
                 "Path traversal detected in '{raw_rel}'"
             )));
         }
-        if segment.contains(':') || is_windows_reserved_name(segment) {
+        if segment.chars().count() > MAX_SEGMENT_CHARS {
+            return Err(CoreError::InvalidPath(format!(
+                "Path segment exceeds maximum length ({MAX_SEGMENT_CHARS} chars)"
+            )));
+        }
+        if segment.starts_with('-')
+            || segment.contains(':')
+            || has_invalid_segment_edge(segment)
+            || is_windows_reserved_name(segment)
+        {
             return Err(CoreError::InvalidPath(format!(
                 "Invalid path segment '{segment}' in '{raw_rel}'"
             )));
@@ -358,14 +490,8 @@ pub fn resolve_safe_project_path(
 
     let target_abs = proj_dir.join(&target_rel);
 
-    if let (Ok(canon_proj), Ok(canon_target)) = (proj_dir.canonicalize(), target_abs.canonicalize())
-    {
-        if !canon_target.starts_with(&canon_proj) {
-            return Err(CoreError::InvalidPath(
-                "Target path escapes project directory".to_string(),
-            ));
-        }
-    }
+    reject_symlinks_under(&proj_dir, &target_abs)?;
+    ensure_canonical_containment(&proj_dir, &target_abs, false)?;
 
     Ok((proj_dir, Some(target_abs)))
 }
@@ -452,6 +578,7 @@ pub fn list_projects_details(projects_dir: &Path) -> Result<Vec<ProjectDetails>,
             engine: meta.engine,
             latex_compiler: meta.latex_compiler,
             tags: meta.tags,
+            folder: meta.folder,
             mtime,
             lines: lines_cnt,
             files: files_cnt,
@@ -580,18 +707,28 @@ pub fn load_project(
         .filter(|s| !s.is_empty())
         .unwrap_or(default_main);
 
-    let (actual_rel, target_path) =
-        match resolve_safe_project_path(projects_dir, proj_name, Some(requested)) {
-            Ok((_, Some(p))) => (requested.replace('\\', "/"), p),
-            _ => {
-                let (_, fallback) =
-                    resolve_safe_project_path(projects_dir, proj_name, Some(default_main))?;
-                (
-                    default_main.to_string(),
-                    fallback.expect("default main file must resolve"),
-                )
-            }
-        };
+    if is_hidden_project_meta_path(requested) {
+        return Err(CoreError::Forbidden(
+            "Access to hidden project metadata is forbidden".to_string(),
+        ));
+    }
+
+    let (actual_rel, target_path) = match resolve_safe_project_path(
+        projects_dir,
+        proj_name,
+        Some(requested),
+    ) {
+        Ok((_, Some(p))) => (requested.replace('\\', "/"), p),
+        Err(err) => return Err(err),
+        Ok((_, None)) => {
+            let (_, fallback) =
+                resolve_safe_project_path(projects_dir, proj_name, Some(default_main))?;
+            (
+                default_main.to_string(),
+                fallback.expect("default main file must resolve"),
+            )
+        }
+    };
 
     let mut code = String::new();
     let mut mtime = 0.0;
@@ -665,6 +802,12 @@ pub fn save_file(
         req_file.trim()
     };
 
+    if is_hidden_project_meta_path(chosen_rel) {
+        return Err(CoreError::Forbidden(
+            "Cannot write to hidden project metadata".to_string(),
+        ));
+    }
+
     let (_, target_opt) = resolve_safe_project_path(projects_dir, proj_name, Some(chosen_rel))?;
     let target_path = target_opt.ok_or_else(|| {
         CoreError::InvalidPath(format!("Invalid file path: '{chosen_rel}'"))
@@ -684,6 +827,11 @@ pub fn create_file_or_folder(
     filename: &str,
     is_folder: bool,
 ) -> Result<String, CoreError> {
+    if is_hidden_project_meta_path(filename) {
+        return Err(CoreError::Forbidden(
+            "Cannot create hidden project metadata paths".to_string(),
+        ));
+    }
     let (_, target_opt) = resolve_safe_project_path(projects_dir, proj_name, Some(filename))?;
     let target_path = target_opt.ok_or_else(|| {
         CoreError::InvalidPath("Target file path could not be resolved".to_string())
@@ -721,6 +869,11 @@ pub fn delete_file(
             "Cannot delete the main entrypoint file".to_string(),
         ));
     }
+    if is_hidden_project_meta_path(filename) {
+        return Err(CoreError::Forbidden(
+            "Cannot delete hidden project metadata".to_string(),
+        ));
+    }
     let (_, target_opt) = resolve_safe_project_path(projects_dir, proj_name, Some(filename))?;
     let target_path = target_opt
         .ok_or_else(|| CoreError::InvalidPath("Invalid target file path".to_string()))?;
@@ -747,6 +900,11 @@ pub fn rename_file(
             "Cannot rename this file".to_string(),
         ));
     }
+    if is_hidden_project_meta_path(old_clean) {
+        return Err(CoreError::Forbidden(
+            "Cannot rename hidden project metadata".to_string(),
+        ));
+    }
 
     let final_new = if !new_clean.contains('/') && !new_clean.contains('\\') {
         if let Some(parent) = Path::new(old_clean).parent() {
@@ -762,6 +920,17 @@ pub fn rename_file(
     } else {
         new_clean.to_string()
     };
+
+    if is_hidden_project_meta_path(&final_new) {
+        return Err(CoreError::Forbidden(
+            "Cannot rename into hidden project metadata".to_string(),
+        ));
+    }
+    if is_main_entrypoint(&final_new) {
+        return Err(CoreError::Forbidden(
+            "Cannot overwrite the main entrypoint file via rename".to_string(),
+        ));
+    }
 
     let (_, old_opt) = resolve_safe_project_path(projects_dir, proj_name, Some(old_clean))?;
     let (_, new_opt) = resolve_safe_project_path(projects_dir, proj_name, Some(&final_new))?;
@@ -791,6 +960,13 @@ pub fn move_file(
     if src_clean.is_empty() || is_main_entrypoint(src_clean) {
         return Err(CoreError::Forbidden(
             "Cannot move the main entrypoint file".to_string(),
+        ));
+    }
+    if is_hidden_project_meta_path(src_clean)
+        || (!dest_clean.is_empty() && is_hidden_project_meta_path(dest_clean))
+    {
+        return Err(CoreError::Forbidden(
+            "Cannot move hidden project metadata".to_string(),
         ));
     }
 
@@ -839,17 +1015,50 @@ pub fn move_file(
     Ok(new_rel.replace('\\', "/"))
 }
 
-/// Copies regular files (and subdirectories) from `src_dir` into `dst_dir`.
+/// Copies regular files (and subdirectories) from `src_dir` into `dst_dir`,
+/// skipping symlinks/reparse points and enforcing depth and total-byte caps.
 pub(crate) fn copy_dir_contents(src_dir: &Path, dst_dir: &Path) -> std::io::Result<()> {
+    let mut copied_bytes: u64 = 0;
+    copy_dir_contents_bounded(src_dir, dst_dir, 0, &mut copied_bytes)
+}
+
+fn copy_dir_contents_bounded(
+    src_dir: &Path,
+    dst_dir: &Path,
+    depth: usize,
+    copied_bytes: &mut u64,
+) -> std::io::Result<()> {
+    if depth > MAX_COPY_DEPTH {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Directory nesting exceeds maximum allowed depth",
+        ));
+    }
     fs::create_dir_all(dst_dir)?;
     for entry in fs::read_dir(src_dir)? {
         let entry = entry?;
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
         let s_path = entry.path();
+        let meta = fs::symlink_metadata(&s_path)?;
+        if is_symlink_or_reparse(&meta) {
+            continue;
+        }
         let d_path = dst_dir.join(entry.file_name());
-        if s_path.is_file() {
+        if ft.is_file() {
+            let next_total = copied_bytes.saturating_add(meta.len());
+            if next_total > MAX_COPY_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Directory copy exceeds maximum allowed size (200 MB)",
+                ));
+            }
             fs::copy(&s_path, &d_path)?;
-        } else if s_path.is_dir() {
-            copy_dir_contents(&s_path, &d_path)?;
+            *copied_bytes = next_total;
+        } else if ft.is_dir() {
+            copy_dir_contents_bounded(&s_path, &d_path, depth + 1, copied_bytes)?;
         }
     }
     Ok(())
@@ -877,16 +1086,20 @@ pub fn create_project(
 
     let tpl_id = template.map(str::trim).filter(|s| !s.is_empty());
     if let Some(tid) = tpl_id {
-        if tid.contains("..") || tid.contains('/') || tid.contains('\\') {
-            return Err(CoreError::InvalidPath("Invalid template ID".into()));
-        }
+        let safe_tid = crate::templates::validate_template_id(tid)?;
         let candidates = [
-            (paths.templates_dir.join(tid), Some(EngineKind::Latex)),
-            (paths.typst_templates_dir.join(tid), Some(EngineKind::Typst)),
-            (paths.user_templates_dir.join(tid), None),
+            (paths.templates_dir.join(&safe_tid), Some(EngineKind::Latex)),
+            (
+                paths.typst_templates_dir.join(&safe_tid),
+                Some(EngineKind::Typst),
+            ),
+            (paths.user_templates_dir.join(&safe_tid), None),
         ];
-        if let Some((tpl_dir, detected_engine)) = candidates.into_iter().find(|(p, _)| p.is_dir())
-        {
+        if let Some((tpl_dir, detected_engine)) = candidates.into_iter().find(|(p, _)| {
+            fs::symlink_metadata(p)
+                .map(|m| !is_symlink_or_reparse(&m) && m.is_dir())
+                .unwrap_or(false)
+        }) {
             copy_dir_contents(&tpl_dir, &proj_dir)?;
             if let Some(eng) = detected_engine {
                 engine = eng;
@@ -908,6 +1121,7 @@ pub fn create_project(
         tags: Vec::new(),
         auto_resolved_engine: None,
         auto_probe_count: 0,
+        folder: String::new(),
     };
     meta.save(&proj_dir)?;
     Ok(clean_name)
@@ -923,6 +1137,12 @@ pub fn upload_base64(
     let mut fname = filename.trim().to_string();
     if fname.is_empty() {
         fname = "imagen.png".to_string();
+    }
+
+    if is_hidden_project_meta_path(&fname) {
+        return Err(CoreError::Forbidden(
+            "Cannot upload hidden project metadata files".to_string(),
+        ));
     }
 
     let (_, dest_opt) = resolve_safe_project_path(projects_dir, proj_name, Some(&fname))?;
@@ -962,6 +1182,11 @@ pub fn rename_asset(
 
     if old_clean.is_empty() || new_base_clean.is_empty() {
         return Err(CoreError::InvalidInput("Invalid asset names".into()));
+    }
+    if is_hidden_project_meta_path(&old_clean) || is_hidden_project_meta_path(&new_base_clean) {
+        return Err(CoreError::Forbidden(
+            "Cannot rename hidden project metadata".to_string(),
+        ));
     }
 
     let old_ext = Path::new(&old_clean)
@@ -1026,6 +1251,11 @@ pub fn delete_asset(
     proj_name: &str,
     req_asset: &str,
 ) -> Result<(), CoreError> {
+    if is_hidden_project_meta_path(req_asset) {
+        return Err(CoreError::Forbidden(
+            "Cannot delete hidden project metadata".to_string(),
+        ));
+    }
     let (_, dest_opt) = resolve_safe_project_path(projects_dir, proj_name, Some(req_asset))?;
     let dest_file =
         dest_opt.ok_or_else(|| CoreError::InvalidPath("Invalid asset path".into()))?;
@@ -1035,7 +1265,10 @@ pub fn delete_asset(
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if fname == "main.tex" || fname == "main.typ" {
+        if is_main_entrypoint(req_asset)
+            || fname.eq_ignore_ascii_case("main.tex")
+            || fname.eq_ignore_ascii_case("main.typ")
+        {
             return Err(CoreError::Forbidden(
                 "Cannot delete main entrypoint file".into(),
             ));
@@ -1338,74 +1571,22 @@ pub fn parse_github_release_json(base_dir: &Path, rel_data: &serde_json::Value) 
     }
 }
 
-/// Queries GitHub Releases for `GITHUB_REPO` to check whether a newer version is available.
+/// Deprecated synchronous stub retained for API compatibility.
+/// Shelling out to `curl` has been removed; use the server's async HTTP update check instead.
 pub fn check_update(base_dir: &Path) -> UpdateCheckResult {
     let is_git = base_dir.join(".git").exists();
-    let url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
-
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-sSL",
-        "--max-time",
-        "8",
-        "-H",
-        "User-Agent: NaTex-Studio",
-        &url,
-    ]);
-    #[cfg(windows)]
-    {
-        cmd.creation_flags(crate::config::CREATE_NO_WINDOW);
-    }
-
-    match cmd.output() {
-        Ok(out) if out.status.success() => {
-            let body = String::from_utf8_lossy(&out.stdout);
-            match serde_json::from_str::<serde_json::Value>(&body) {
-                Ok(json) => parse_github_release_json(base_dir, &json),
-                Err(err) => UpdateCheckResult {
-                    success: false,
-                    current_version: format!("v{APP_VERSION}"),
-                    latest_version: None,
-                    has_update: None,
-                    release_name: None,
-                    release_notes: None,
-                    download_url: None,
-                    releases_page: None,
-                    is_git_repo: is_git,
-                    error: Some(format!("Invalid GitHub response: {err}")),
-                },
-            }
-        }
-        Ok(out) => {
-            let err_msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            UpdateCheckResult {
-                success: false,
-                current_version: format!("v{APP_VERSION}"),
-                latest_version: None,
-                has_update: None,
-                release_name: None,
-                release_notes: None,
-                download_url: None,
-                releases_page: None,
-                is_git_repo: is_git,
-                error: Some(if err_msg.is_empty() {
-                    format!("GitHub request failed with status {}", out.status)
-                } else {
-                    format!("No se pudo conectar con GitHub: {err_msg}")
-                }),
-            }
-        }
-        Err(err) => UpdateCheckResult {
-            success: false,
-            current_version: format!("v{APP_VERSION}"),
-            latest_version: None,
-            has_update: None,
-            release_name: None,
-            release_notes: None,
-            download_url: None,
-            releases_page: None,
-            is_git_repo: is_git,
-            error: Some(format!("No se pudo conectar con GitHub: {err}")),
-        },
+    UpdateCheckResult {
+        success: false,
+        current_version: format!("v{APP_VERSION}"),
+        latest_version: None,
+        has_update: None,
+        release_name: None,
+        release_notes: None,
+        download_url: None,
+        releases_page: Some(format!("https://github.com/{GITHUB_REPO}/releases")),
+        is_git_repo: is_git,
+        error: Some(
+            "Synchronous curl update check is disabled; use the async HTTP client.".to_string(),
+        ),
     }
 }

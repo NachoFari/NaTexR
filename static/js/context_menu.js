@@ -28,7 +28,20 @@
             .replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function getActiveShortcut(actionId, fallback) {
+        if (typeof global.natexGetActiveKeybinding === 'function') {
+            const bound = global.natexGetActiveKeybinding(actionId);
+            if (typeof bound === 'string' && bound.trim()) return bound.trim();
+        }
+        const customMap = global.natexFeaturePrefs && global.natexFeaturePrefs.custom_keybindings;
+        if (customMap && typeof customMap[actionId] === 'string' && customMap[actionId].trim()) {
+            return customMap[actionId].trim();
+        }
+        return fallback;
     }
 
     function isTypst() {
@@ -455,7 +468,7 @@
             {
                 icon: 'search',
                 label: en ? 'Find in File' : 'Buscar en archivo',
-                shortcut: 'Ctrl+F',
+                shortcut: getActiveShortcut('find', 'Ctrl+F'),
                 action: () => {
                     if (typeof global.openFindReplaceBar === 'function') {
                         global.openFindReplaceBar(false);
@@ -465,7 +478,7 @@
             {
                 icon: 'folderOpen',
                 label: en ? 'Search in Project' : 'Buscar en proyecto',
-                shortcut: 'Ctrl+Shift+F',
+                shortcut: getActiveShortcut('global_search', 'Ctrl+Shift+F'),
                 action: () => {
                     if (typeof global.openGlobalSearchModal === 'function') {
                         global.openGlobalSearchModal();
@@ -475,7 +488,7 @@
             {
                 icon: 'sparkles',
                 label: en ? 'Command Palette' : 'Paleta de comandos',
-                shortcut: 'Ctrl+K',
+                shortcut: getActiveShortcut('command_palette', 'Ctrl+K'),
                 action: () => {
                     if (typeof global.openCommandPalette === 'function') {
                         global.openCommandPalette();
@@ -486,7 +499,7 @@
             {
                 icon: 'compile',
                 label: en ? 'Compile Document' : 'Compilar documento',
-                shortcut: 'Ctrl+S',
+                shortcut: getActiveShortcut('compile', 'Ctrl+S'),
                 action: () => {
                     if (typeof global.compileDocument === 'function') {
                         global.compileDocument({ live: false });

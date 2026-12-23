@@ -1361,6 +1361,9 @@
     let baseLineHeight = 23;
     let currentDiagnostics = [];
     let currentDiagnosticsFile = null;
+    let findHighlightQuery = '';
+    let findHighlightCase = false;
+    let lastFindSig = '';
 
     function normalizeDiagPath(p) {
         if (!p || typeof p !== 'string') return '';
@@ -1457,7 +1460,130 @@
         return lines.join('\n');
     }
 
+    function updateDiagnosticsStatusPill() {
+        const bar = document.getElementById('editorMetricsBar');
+        if (!bar) return;
+
+        let sep = document.getElementById('metricDiagSep');
+        let pill = document.getElementById('metricDiagCount');
+        if (!pill) {
+            sep = document.createElement('span');
+            sep.id = 'metricDiagSep';
+            sep.className = 'metric-sep';
+            sep.textContent = '•';
+            pill = document.createElement('span');
+            pill.id = 'metricDiagCount';
+            pill.className = 'metric-item';
+            pill.style.cssText = 'cursor:pointer;display:inline-flex;align-items:center;gap:4px;font-weight:600;';
+            bar.appendChild(sep);
+            bar.appendChild(pill);
+        }
+
+        const isEn = typeof global.currentLanguage !== 'undefined' && global.currentLanguage === 'en';
+        const diagMap = getActiveDiagnosticsMap();
+        let errorCount = 0;
+        let warnCount = 0;
+        let firstLine = null;
+        diagMap.forEach((info, ln) => {
+            if (firstLine === null || ln < firstLine) firstLine = ln;
+            if (info.severity === 'warning') warnCount++;
+            else errorCount++;
+        });
+
+        const iconFn = typeof global.natexIcon === 'function' ? global.natexIcon : null;
+        if (errorCount > 0) {
+            const label = isEn
+                ? `${errorCount} ${errorCount === 1 ? 'error' : 'errors'}`
+                : `${errorCount} ${errorCount === 1 ? 'error' : 'errores'}`;
+            const warnSuffix = warnCount > 0
+                ? (isEn ? `, ${warnCount} warn` : `, ${warnCount} adv`)
+                : '';
+            pill.innerHTML = `${iconFn ? iconFn('warning', 12) : ''} <span>${label}${warnSuffix}</span>`;
+            pill.style.color = '#EF4444';
+            pill.title = isEn
+                ? `Click to jump to line ${firstLine}`
+                : `Clic para ir a la línea ${firstLine}`;
+            pill.onclick = () => {
+                if (firstLine && typeof global.jumpToLine === 'function') global.jumpToLine(firstLine);
+            };
+        } else if (warnCount > 0) {
+            const label = isEn
+                ? `${warnCount} ${warnCount === 1 ? 'warning' : 'warnings'}`
+                : `${warnCount} ${warnCount === 1 ? 'advertencia' : 'advertencias'}`;
+            pill.innerHTML = `${iconFn ? iconFn('warning', 12) : ''} <span>${label}</span>`;
+            pill.style.color = '#F59E0B';
+            pill.title = isEn
+                ? `Click to jump to line ${firstLine}`
+                : `Clic para ir a la línea ${firstLine}`;
+            pill.onclick = () => {
+                if (firstLine && typeof global.jumpToLine === 'function') global.jumpToLine(firstLine);
+            };
+        } else {
+            pill.innerHTML = `${iconFn ? iconFn('check', 12) : ''} <span>${isEn ? '0 errors' : '0 errores'}</span>`;
+            pill.style.color = '#10B981';
+            pill.title = isEn ? 'No diagnostics in this file' : 'Sin errores en este archivo';
+            pill.onclick = null;
+        }
+    }
+
+    function applyFindHighlightsToElement(container, query, caseSensitive) {
+        if (!container || !query) return;
+        const needle = caseSensitive ? query : query.toLowerCase();
+        if (!needle) return;
+
+        const doc = container.ownerDocument || document;
+        const walker = doc.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
+        const textNodes = [];
+        let node;
+        while ((node = walker.nextNode())) {
+            if (node.nodeValue && node.nodeValue.length > 0) {
+                textNodes.push(node);
+            }
+        }
+
+        let matchBudget = 2000;
+        for (let i = 0; i < textNodes.length && matchBudget > 0; i++) {
+            const tn = textNodes[i];
+            const raw = tn.nodeValue;
+            const hay = caseSensitive ? raw : raw.toLowerCase();
+            let idx = hay.indexOf(needle, 0);
+            if (idx === -1) continue;
+
+            const frag = doc.createDocumentFragment();
+            let pos = 0;
+            while (idx !== -1 && matchBudget > 0) {
+                if (idx > pos) {
+                    frag.appendChild(doc.createTextNode(raw.slice(pos, idx)));
+                }
+                const mark = doc.createElement('mark');
+                mark.className = 'nx-find-match';
+                mark.style.cssText = 'background:rgba(255,107,53,0.34);color:inherit;border-radius:2px;';
+                mark.textContent = raw.slice(idx, idx + needle.length);
+                frag.appendChild(mark);
+                pos = idx + needle.length;
+                matchBudget--;
+                idx = hay.indexOf(needle, pos);
+            }
+            if (pos < raw.length) {
+                frag.appendChild(doc.createTextNode(raw.slice(pos)));
+            }
+            if (tn.parentNode) {
+                tn.parentNode.replaceChild(frag, tn);
+            }
+        }
+    }
+
+    function setEditorFindHighlights(query, caseSensitive) {
+        const nextQuery = typeof query === 'string' ? query : '';
+        const nextCase = Boolean(caseSensitive);
+        if (nextQuery === findHighlightQuery && nextCase === findHighlightCase) return;
+        findHighlightQuery = nextQuery;
+        findHighlightCase = nextCase;
+        renderNow(true);
+    }
+
     function syncErrorGutter() {
+        updateDiagnosticsStatusPill();
         if (!lineNumsEl) lineNumsEl = document.getElementById('lineNumbers');
         if (!lineNumsEl) return;
         const children = lineNumsEl.children;
@@ -1619,8 +1745,9 @@
         const lang = detectLanguage();
         const diagMap = getActiveDiagnosticsMap();
         const diagSig = getDiagSignature(diagMap);
+        const findSig = findHighlightQuery ? `${findHighlightCase ? '1' : '0'}:${findHighlightQuery}` : '';
 
-        if (!force && code === lastCode && lang === lastLang && diagSig === lastDiagSig) {
+        if (!force && code === lastCode && lang === lastLang && diagSig === lastDiagSig && findSig === lastFindSig) {
             syncScroll();
             updateActiveLine();
             syncErrorGutter();
@@ -1630,6 +1757,7 @@
         lastCode = code;
         lastLang = lang;
         lastDiagSig = diagSig;
+        lastFindSig = findSig;
         lastActiveLineNum = -1;
 
         highlightPreEl.setAttribute('data-lang', lang);
@@ -1644,6 +1772,9 @@
             html += ' ';
         }
         highlightCodeEl.innerHTML = html;
+        if (findHighlightQuery) {
+            applyFindHighlightsToElement(highlightCodeEl, findHighlightQuery, findHighlightCase);
+        }
 
         syncWrap(!editorEl.classList.contains('no-wrap'));
         syncScroll();
@@ -1720,7 +1851,9 @@
         escapeHtml,
         setErrorDiagnostics,
         clearErrorDiagnostics,
-        syncErrorGutter
+        syncErrorGutter,
+        setEditorFindHighlights
     };
     global.setEditorErrorDiagnostics = setErrorDiagnostics;
+    global.setEditorFindHighlights = setEditorFindHighlights;
 })(typeof window !== 'undefined' ? window : globalThis);

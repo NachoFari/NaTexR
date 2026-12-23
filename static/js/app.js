@@ -48,8 +48,11 @@ document.addEventListener('DOMContentLoaded', () => {
         setView('home');
     }
 
-    if (urlParams.get('theme')) {
-        applyTheme(urlParams.get('theme'));
+    try { localStorage.removeItem('natex_gemini_key'); } catch (_) {}
+
+    const urlThemeParam = urlParams.get('theme');
+    if (urlThemeParam && /^[a-z0-9_-]{1,24}$/i.test(urlThemeParam)) {
+        applyTheme(urlThemeParam);
     }
 
     const splashBootTasks = [
@@ -130,7 +133,8 @@ function switchSettingsTab(tabId = 'config') {
 }
 
 function openSettingsModal(tabId = 'config') {
-    const urlTheme = new URLSearchParams(window.location.search).get('theme');
+    const rawUrlTheme = new URLSearchParams(window.location.search).get('theme');
+    const urlTheme = (rawUrlTheme && /^[a-z0-9_-]{1,24}$/i.test(rawUrlTheme)) ? rawUrlTheme : null;
     loadConfigFromServer();
     switchSettingsTab(tabId);
     const ms = document.getElementById('modalSettings');
@@ -142,6 +146,7 @@ function openSettingsModal(tabId = 'config') {
 
 // Configuración, Temas e Idiomas
 function applyTheme(theme, customColor) {
+    if (typeof theme !== 'string' || !/^[a-z0-9_-]{1,24}$/i.test(theme)) return;
     if (typeof getThemeMeta === 'function') {
         if (theme === 'dark') theme = 'fox';
         if (theme === 'light') theme = 'rabbit';
@@ -187,6 +192,31 @@ function applyTheme(theme, customColor) {
     }
 }
 
+const _savedApiKeyFlags = {
+    gemini: false,
+    openai: false,
+    claude: false,
+    nvidia: false,
+    custom: false
+};
+
+function applyMaskedKeyPlaceholder(inputId, flagKey, isSaved, isEn) {
+    const el = document.getElementById(inputId);
+    if (!el) return;
+    if (el.dataset.origPlaceholder === undefined) {
+        el.dataset.origPlaceholder = el.placeholder || '';
+    }
+    _savedApiKeyFlags[flagKey] = Boolean(isSaved);
+    el.value = '';
+    if (isSaved) {
+        el.placeholder = isEn
+            ? '•••••••• (saved — leave blank to keep)'
+            : '•••••••• (guardada — deja vacío para mantener)';
+    } else {
+        el.placeholder = el.dataset.origPlaceholder;
+    }
+}
+
 async function loadConfigFromServer() {
     try {
         const res = await fetch('/api/config');
@@ -199,24 +229,15 @@ async function loadConfigFromServer() {
         if (typeof updateAiProviderPanels === 'function') updateAiProviderPanels(prov);
         if (typeof updateAiBadge === 'function') updateAiBadge(prov);
 
-        if (document.getElementById('inputApiKey') && data.gemini_api_key) {
-            document.getElementById('inputApiKey').value = data.gemini_api_key;
-        }
-        if (document.getElementById('inputApiKeyOpenai') && data.openai_api_key) {
-            document.getElementById('inputApiKeyOpenai').value = data.openai_api_key;
-        }
-        if (document.getElementById('inputApiKeyClaude') && data.claude_api_key) {
-            document.getElementById('inputApiKeyClaude').value = data.claude_api_key;
-        }
-        if (document.getElementById('inputApiKeyNvidia') && data.nvidia_api_key) {
-            document.getElementById('inputApiKeyNvidia').value = data.nvidia_api_key;
-        }
+        const isEn = (data.language || currentLanguage) === 'en';
+        applyMaskedKeyPlaceholder('inputApiKey', 'gemini', data.has_gemini_key || Boolean(data.gemini_api_key), isEn);
+        applyMaskedKeyPlaceholder('inputApiKeyOpenai', 'openai', data.has_openai_key || Boolean(data.openai_api_key), isEn);
+        applyMaskedKeyPlaceholder('inputApiKeyClaude', 'claude', data.has_claude_key || Boolean(data.claude_api_key), isEn);
+        applyMaskedKeyPlaceholder('inputApiKeyNvidia', 'nvidia', data.has_nvidia_key || Boolean(data.nvidia_api_key), isEn);
         if (document.getElementById('inputCustomUrl') && data.custom_api_url) {
             document.getElementById('inputCustomUrl').value = data.custom_api_url;
         }
-        if (document.getElementById('inputCustomApiKey') && data.custom_api_key) {
-            document.getElementById('inputCustomApiKey').value = data.custom_api_key;
-        }
+        applyMaskedKeyPlaceholder('inputCustomApiKey', 'custom', data.has_custom_key || Boolean(data.custom_api_key), isEn);
         if (document.getElementById('inputAiModel') && data.ai_model) {
             document.getElementById('inputAiModel').value = data.ai_model;
         }
@@ -821,6 +842,17 @@ async function compileDocument(opts = {}) {
 // Visor Vectorial SVG en Vivo para Typst (estilo typst.app, doble buffer sin parpadeo)
 let isTypstLiveRendering = false;
 let pendingTypstLive = false;
+let activeTypstBlobUrls = [];
+
+function revokeTypstBlobUrls(urls) {
+    if (!Array.isArray(urls)) return;
+    urls.forEach(u => {
+        if (u) {
+            try { URL.revokeObjectURL(u); } catch (_) {}
+        }
+    });
+}
+window.addEventListener('beforeunload', () => revokeTypstBlobUrls(activeTypstBlobUrls));
 async function renderTypstLivePreview(opts = {}) {
     if (isTypstLiveRendering) {
         pendingTypstLive = true;
@@ -873,8 +905,9 @@ async function renderTypstLivePreview(opts = {}) {
                 typstViewer.classList.remove('hidden');
                 typstViewer.setAttribute('data-paper-mode', window.pdfViewerState.paperMode || 'classic');
 
-                // Update SVG slots in-place to avoid flicker or scroll jump
+                // Render each Typst SVG page via sandboxed <img> + Blob URL to prevent SVG script execution
                 const existing = typstPages.children;
+                const nextBlobUrls = [];
                 for (let i = 0; i < data.pages.length; i++) {
                     let card = existing[i];
                     if (!card) {
@@ -882,11 +915,24 @@ async function renderTypstLivePreview(opts = {}) {
                         card.className = 'typst-live-page';
                         typstPages.appendChild(card);
                     }
-                    card.setAttribute('data-page', String(i + 1));
-                    card.innerHTML = data.pages[i];
+                    const pageNum = i + 1;
+                    const svgBlob = new Blob([String(data.pages[i] || '')], { type: 'image/svg+xml' });
+                    const blobUrl = URL.createObjectURL(svgBlob);
+                    nextBlobUrls.push(blobUrl);
+
+                    const img = document.createElement('img');
+                    img.src = blobUrl;
+                    img.alt = isEn ? `Page ${pageNum}` : `Página ${pageNum}`;
+                    img.draggable = false;
+                    img.style.display = 'block';
+                    img.style.width = '100%';
+                    img.style.height = 'auto';
+                    img.style.maxWidth = 'none';
+
+                    card.setAttribute('data-page', String(pageNum));
+                    card.replaceChildren(img);
                     card.title = isEn ? 'Double-click to jump to source code' : 'Doble clic para saltar al código fuente';
                     card.style.cursor = 'text';
-                    const pageNum = i + 1;
                     card.ondblclick = (ev) => {
                         const rect = card.getBoundingClientRect();
                         if (!rect.width || !rect.height) return;
@@ -898,6 +944,9 @@ async function renderTypstLivePreview(opts = {}) {
                 while (typstPages.children.length > data.pages.length) {
                     typstPages.removeChild(typstPages.lastElementChild);
                 }
+                const prevBlobUrls = activeTypstBlobUrls;
+                activeTypstBlobUrls = nextBlobUrls;
+                setTimeout(() => revokeTypstBlobUrls(prevBlobUrls), 250);
 
                 const total = data.pages.length;
                 window.pdfViewerState.totalPages = total;
@@ -936,9 +985,10 @@ async function renderTypstLivePreview(opts = {}) {
             // Keep last valid Typst SVG pages visible while showing diagnostic banner
             if (errorLog) errorLog.innerText = data.log || (isEn ? 'Typst syntax error' : 'Error de sintaxis Typst');
             if (errorBox) errorBox.classList.remove('hidden');
+            const hasValidErrLine = Number.isInteger(data.error_line) && data.error_line > 0;
             const liveDiagnostics = (Array.isArray(data.diagnostics) && data.diagnostics.length > 0)
                 ? data.diagnostics
-                : (data.error_line && data.error_line > 0
+                : (hasValidErrLine
                     ? [{
                         line: data.error_line,
                         message: String(data.log || (isEn ? 'Typst syntax error' : 'Error de sintaxis Typst')).split('\n').slice(0, 3).join(' ').trim(),
@@ -948,7 +998,7 @@ async function renderTypstLivePreview(opts = {}) {
             if (typeof window.setEditorErrorDiagnostics === 'function') {
                 window.setEditorErrorDiagnostics(data.compiled_file || currentOpenFile, liveDiagnostics);
             }
-            if (btnJumpError && data.error_line && data.error_line > 0) {
+            if (btnJumpError && hasValidErrLine) {
                 btnJumpError.innerHTML = isEn ? `${appIcon('target', 13)} Go to Line ${data.error_line}` : `${appIcon('target', 13)} Ir a Línea ${data.error_line}`;
                 btnJumpError.classList.remove('hidden');
                 btnJumpError.onclick = () => {
@@ -1165,11 +1215,11 @@ function applyPdfZoom(zoomVal) {
         card.style.width = `${targetPx}px`;
         card.style.maxWidth = allowOverflow ? 'none' : '100%';
         card.style.minWidth = allowOverflow ? `${targetPx}px` : '';
-        const svg = card.querySelector('svg');
-        if (svg) {
-            svg.style.width = '100%';
-            svg.style.height = 'auto';
-            svg.style.maxWidth = 'none';
+        const media = card.querySelector('svg, img');
+        if (media) {
+            media.style.width = '100%';
+            media.style.height = 'auto';
+            media.style.maxWidth = 'none';
         }
     });
 }
@@ -1333,8 +1383,11 @@ async function showPdf(url, opts = {}) {
 
     if (customViewer) customViewer.classList.add('hidden');
     if (pdfViewer) {
-        pdfViewer.classList.remove('hidden');
-        pdfViewer.src = url;
+        const safePdfUrl = typeof safeUrl === 'function' ? safeUrl(url, true) : '';
+        if (safePdfUrl) {
+            pdfViewer.classList.remove('hidden');
+            pdfViewer.src = safePdfUrl;
+        }
     }
 }
 
@@ -1378,10 +1431,10 @@ async function openPdfInNewTab() {
         const res = await fetch(`/api/system/open_browser?path=${encodeURIComponent(pdfUrl)}`);
         const data = await res.json();
         if (!data || !data.success) {
-            window.open(pdfUrl, '_blank');
+            window.open(pdfUrl, '_blank', 'noopener,noreferrer');
         }
     } catch (e) {
-        window.open(pdfUrl, '_blank');
+        window.open(pdfUrl, '_blank', 'noopener,noreferrer');
     }
 }
 
@@ -1798,7 +1851,7 @@ function setupEventListeners() {
             const effectsFreq = rangeEffectsFreq ? (parseInt(rangeEffectsFreq.value, 10) || 100) : (parseInt(localStorage.getItem('natex_theme_effects_freq') || '100', 10));
 
             localStorage.setItem('natex_ai_provider', provider);
-            localStorage.setItem('natex_gemini_key', geminiKey);
+            localStorage.removeItem('natex_gemini_key');
             localStorage.setItem('natex_auto_update', autoCheck ? 'true' : 'false');
             localStorage.setItem('natex_word_wrap', wrapEnabled ? 'true' : 'false');
             localStorage.setItem('natex_theme_effects', effectsEnabled ? 'true' : 'false');
@@ -1810,17 +1863,23 @@ function setupEventListeners() {
                 ? window.getFeatureConfigPayload()
                 : {};
 
-            await fetch('/api/config', {
+            const resolveKeyPayload = (rawVal, flagKey) => {
+                if (rawVal) return rawVal;
+                return _savedApiKeyFlags[flagKey] ? '__KEEP__' : '';
+            };
+
+            const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+            const saveRes = await fetch('/api/config', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({
                     ai_provider: provider,
-                    gemini_api_key: geminiKey,
-                    openai_api_key: openaiKey,
-                    claude_api_key: claudeKey,
-                    nvidia_api_key: nvidiaKey,
+                    gemini_api_key: resolveKeyPayload(geminiKey, 'gemini'),
+                    openai_api_key: resolveKeyPayload(openaiKey, 'openai'),
+                    claude_api_key: resolveKeyPayload(claudeKey, 'claude'),
+                    nvidia_api_key: resolveKeyPayload(nvidiaKey, 'nvidia'),
                     custom_api_url: customUrl,
-                    custom_api_key: customKey,
+                    custom_api_key: resolveKeyPayload(customKey, 'custom'),
                     ai_model: aiModel,
                     theme: currentTheme,
                     custom_color: currentCustomColor,
@@ -1832,8 +1891,14 @@ function setupEventListeners() {
                     ...featurePayload
                 })
             });
+            if (saveRes.ok) {
+                if (geminiKey) applyMaskedKeyPlaceholder('inputApiKey', 'gemini', true, isEn);
+                if (openaiKey) applyMaskedKeyPlaceholder('inputApiKeyOpenai', 'openai', true, isEn);
+                if (claudeKey) applyMaskedKeyPlaceholder('inputApiKeyClaude', 'claude', true, isEn);
+                if (nvidiaKey) applyMaskedKeyPlaceholder('inputApiKeyNvidia', 'nvidia', true, isEn);
+                if (customKey) applyMaskedKeyPlaceholder('inputCustomApiKey', 'custom', true, isEn);
+            }
             if (typeof updateAiBadge === 'function') updateAiBadge(provider);
-            const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
             if (typeof showToast === 'function') {
                 showToast(isEn ? 'Settings saved successfully!' : '¡Ajustes guardados correctamente!', 'success');
             }
@@ -2082,8 +2147,11 @@ async function detachPreviewWindow() {
                 }
             }, 350);
         } else if (data && data.url) {
-            window.open(data.url, 'natex_preview_popout', 'width=760,height=920');
-            setPreviewDetachedUI(true);
+            const safePopoutUrl = typeof safeUrl === 'function' ? safeUrl(data.url, true) : '';
+            if (safePopoutUrl) {
+                window.open(safePopoutUrl, 'natex_preview_popout', 'width=760,height=920,noopener,noreferrer');
+                setPreviewDetachedUI(true);
+            }
         }
     } catch (err) {
         console.warn('Error al separar vista previa:', err);
@@ -2101,7 +2169,8 @@ window.dockPreviewWindow = dockPreviewWindow;
 
 if (previewSyncChannel) {
     previewSyncChannel.onmessage = async (ev) => {
-        const m = ev.data || {};
+        const m = ev.data;
+        if (!m || typeof m !== 'object') return;
         if (m.type === 'dock') {
             setPreviewDetachedUI(false);
         } else if (m.type === 'ready') {
@@ -2123,11 +2192,18 @@ if (previewSyncChannel) {
                 });
             }
         } else if (m.type === 'jump') {
+            const safePage = Number.isInteger(m.page) && m.page > 0 ? m.page : null;
+            if (!safePage) return;
+            const safeProject = typeof m.project === 'string' && m.project ? m.project : currentProject;
+            const safeFile = typeof m.file === 'string' && m.file ? m.file : (currentOpenFile || 'main.tex');
             if (m.engine === 'typst' && typeof jumpTypstPreviewToCode === 'function') {
-                await jumpTypstPreviewToCode(m.project || currentProject, m.page || 1, m.xRatio || 0, m.yRatio || 0, m.totalPages || 1);
+                if (typeof m.xRatio !== 'number' || !Number.isFinite(m.xRatio) || typeof m.yRatio !== 'number' || !Number.isFinite(m.yRatio)) return;
+                const safeTotal = Number.isInteger(m.totalPages) && m.totalPages > 0 ? m.totalPages : 1;
+                await jumpTypstPreviewToCode(safeProject, safePage, m.xRatio, m.yRatio, safeTotal);
             } else if (m.engine === 'latex') {
+                if (typeof m.xPt !== 'number' || !Number.isFinite(m.xPt) || typeof m.yPt !== 'number' || !Number.isFinite(m.yPt)) return;
                 try {
-                    const sRes = await fetch(`/api/synctex/inverse?project=${encodeURIComponent(m.project || currentProject)}&file=${encodeURIComponent(m.file || currentOpenFile || 'main.tex')}&page=${m.page || 1}&x=${(m.xPt || 0).toFixed(1)}&y=${(m.yPt || 0).toFixed(1)}`);
+                    const sRes = await fetch(`/api/synctex/inverse?project=${encodeURIComponent(safeProject)}&file=${encodeURIComponent(safeFile)}&page=${safePage}&x=${m.xPt.toFixed(1)}&y=${m.yPt.toFixed(1)}`);
                     const sData = await sRes.json();
                     if (sData && sData.success && sData.line && typeof jumpToLine === 'function') {
                         jumpToLine(sData.line);

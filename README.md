@@ -6,10 +6,10 @@
 
 **NaSuite • La evolución de [NaTex Studio](https://github.com/NachoFari/NaTex): LaTeX y Typst nativos en Rust.**
 
-[![Descargar](https://img.shields.io/badge/DESCARGAR-NATEXR--SETUP--V1.1.0.EXE-2ea44f?style=for-the-badge)](https://github.com/NachoFari/NaTexR/releases/latest/download/NaTexR-Setup-v1.1.0.exe)
+[![Descargar](https://img.shields.io/badge/DESCARGAR-NATEXR--SETUP--V1.2.0.EXE-2ea44f?style=for-the-badge)](https://github.com/NachoFari/NaTexR/releases/latest/download/NaTexR-Setup-v1.2.0.exe)
 
 [![Suite](https://img.shields.io/badge/ecosistema-NaSuite-f3f4f8.svg)](https://github.com/NachoFari)
-[![Version](https://img.shields.io/badge/version-v1.1.0-EF4444.svg)](https://github.com/NachoFari/NaTexR/releases)
+[![Version](https://img.shields.io/badge/version-v1.2.0-EF4444.svg)](https://github.com/NachoFari/NaTexR/releases)
 [![Rust](https://img.shields.io/badge/Rust-native-orange.svg)](https://www.rust-lang.org/)
 [![LaTeX](https://img.shields.io/badge/LaTeX-TinyTeX%20%2B%20Tectonic-blue.svg)](https://yihui.org/tinytex/)
 [![Typst](https://img.shields.io/badge/Typst-0.15%20Live-239DAD.svg)](https://typst.app/)
@@ -45,7 +45,7 @@
 ## Descarga e Instalación (1 Clic)
 
 ### Instalador de Windows (`.exe` — Recomendado)
-1. Descarga el instalador oficial: **[NaTexR-Setup-v1.1.0.exe](https://github.com/NachoFari/NaTexR/releases/latest/download/NaTexR-Setup-v1.1.0.exe)**
+1. Descarga el instalador oficial: **[NaTexR-Setup-v1.2.0.exe](https://github.com/NachoFari/NaTexR/releases/latest/download/NaTexR-Setup-v1.2.0.exe)**
 2. Haz doble clic para instalar *(no requiere permisos de administrador)*.
 3. ¡Listo! Crea acceso directo en tu Escritorio y Menú Inicio, incluye **TinyTeX**, **Tectonic**, **Typst 0.15** y **Cloudflared**, los **4 tutoriales bilingües** y abre **NaTexR** automáticamente al finalizar.
 
@@ -82,7 +82,7 @@ iscc installer.iss   # opcional: genera el instalador de 1 clic con Inno Setup 6
 
 ### Comparativa de Funciones
 
-| Característica | NaTex Normal (v1.3.1) | NaTexR v1.1.0 (La Evolución) |
+| Característica | NaTex Normal (v1.3.1) | NaTexR v1.2.0 (La Evolución) |
 | :--- | :---: | :---: |
 | **Backend / Servidor** | Python + Flask | **Rust + Axum** (modular en 4 crates) |
 | **Ventana de escritorio** | pywebview / navegador externo | **WebView2 nativa** (`tao` + `wry`) con icono embebido |
@@ -102,7 +102,20 @@ iscc installer.iss   # opcional: genera el instalador de 1 clic con Inno Setup 6
 
 ---
 
-## Novedades de `v1.1.0`
+## Novedades de `v1.2.0`
+
+- **Seguridad integral (auditoría completa corregida):**
+  - Servidor enlazado exclusivamente a `127.0.0.1` con token de sesión `HttpOnly; SameSite=Strict`.
+  - API keys cifradas en disco con **Windows DPAPI** y enmascaradas en `GET /api/config`.
+  - Auto-updater endurecido con allowlist HTTPS de GitHub, redirecciones restringidas y verificación **SHA-256** (`SHA256SUMS.txt` / digest).
+  - Vistas previas SVG de Typst aisladas vía `<img src="blob:...">`, cabeceras `nosniff`/CSP/sandbox en recursos y `-shell-escape` desactivado por defecto.
+  - Protección contra zip bombs, symlinks/junctions, inyección de argumentos (`-` inicial), SSRF y acceso de invitados a `/api/voice/process`.
+- **Carpetas y subcarpetas en Inicio:** organiza tus proyectos con drag-and-drop, breadcrumbs, menú de clic derecho, etiquetas colapsables, paginador multi-página con zoom y navegación por teclado (`↑/↓/Enter/F2/Del`).
+- **Compilación y Outline más sólidos:** eliminada la condición de carrera en vistas previas paralelas de Typst, detección exacta de `error_line` en Tectonic y Outline sin encabezados fantasma (`\verb`/verbatim).
+- **Editor y temas pulidos:** `Ctrl+Z` intacto al expandir snippets/auto-cierre, menú contextual unificado en el sidebar con atajos dinámicos, autocompletado multi-archivo (`\label`/`\bibitem`/`<label>`), Diff por hunks (±3 líneas), contador de palabras Typst, pill de diagnósticos, resaltado `Ctrl+F`, dirty dot `•` y clic central en pestañas, y contraste **WCAG AA** (`--accent-text`) en temas claros (`sakura`, `rabbit`, `unicorn`).
+- **Versión estandarizada:** `NaTexR v1.2.0` en cabecera, splash, ventana nativa, ajustes, instalador y Cargo workspace.
+
+### Anteriormente en `v1.1.0`
 
 - **Compatibilidad Overleaf reforzada:** `tlmgr install` automático para paquetes `.sty`/`.cls`/`.def` faltantes, `bibtex`/`biber` + pasadas múltiples automáticas y modo `Auto` con respaldo rápido multi-motor y caché por proyecto.
 - **Auto-updater real sin Git:** descarga e instala `NaTexR-Setup-*.exe` desde GitHub Releases con barra de progreso, pop-up *"Nueva actualización disponible"* y pop-up *"Esto es lo nuevo"*.

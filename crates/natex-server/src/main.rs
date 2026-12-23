@@ -23,11 +23,26 @@ use regex::Regex;
 use tokio::net::TcpListener;
 use tracing::{info, warn};
 
+fn generate_host_token() -> String {
+    if let Ok(val) = std::env::var("NATEX_HOST_TOKEN") {
+        let trimmed = val.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    use rand::rngs::OsRng;
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn main() {
     tracing_subscriber::fmt::init();
     job_object::init_kill_on_close_job();
 
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Option<(String, Arc<RuntimeState>)>>();
+    let (ready_tx, ready_rx) =
+        std::sync::mpsc::channel::<Option<(String, String, Arc<RuntimeState>)>>();
 
     let server_thread = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -90,7 +105,8 @@ fn main() {
                 runtime.set_shared_project(proj.clone());
             }
 
-            let addr: SocketAddr = ([0, 0, 0, 0], port).into();
+            let host_token = generate_host_token();
+            let addr: SocketAddr = ([127, 0, 0, 1], port).into();
             let listener = match TcpListener::bind(addr).await {
                 Ok(l) => l,
                 Err(err) => {
@@ -100,13 +116,13 @@ fn main() {
                 }
             };
 
-            let app_state = routes::AppState::new(runtime.clone());
+            let app_state = routes::AppState::new(runtime.clone(), host_token.clone());
             let router = routes::build_router(app_state);
 
-            let url = format!("http://localhost:{port}");
-            info!("NaTexR servidor activo en {url}");
+            let url = format!("http://127.0.0.1:{port}/__natex_init?t={host_token}");
+            info!("NaTexR servidor activo en http://127.0.0.1:{port}");
 
-            let _ = ready_tx.send(Some((url, Arc::new(runtime.clone()))));
+            let _ = ready_tx.send(Some((url, host_token, Arc::new(runtime.clone()))));
 
             // Heartbeat watchdog: shuts down cleanly if no host heartbeat is received for >20s
             // after an initial 25s startup grace period (can be disabled via NATEX_NO_WATCHDOG).
@@ -127,7 +143,11 @@ fn main() {
             }
 
             let shutdown_runtime = runtime.clone();
-            let server = axum::serve(listener, router).with_graceful_shutdown(async move {
+            let server = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move {
                 let _ = tokio::signal::ctrl_c().await;
                 info!("Señal de cierre recibida. Limpiando túnel...");
                 shutdown_runtime.set_shutting_down(true);
@@ -143,16 +163,66 @@ fn main() {
     });
 
     match ready_rx.recv() {
-        Ok(Some((url, runtime))) => {
+        Ok(Some((url, host_token, runtime))) => {
             if std::env::var_os("NATEX_NO_BROWSER").is_some() {
                 let _ = server_thread.join();
             } else {
-                window::run_native_window(&url, runtime);
+                window::run_native_window(&url, runtime, host_token);
             }
         }
         Ok(None) | Err(_) => {
             let _ = server_thread.join();
         }
+    }
+}
+
+const MAX_IMPORT_DEPTH: usize = 16;
+const MAX_IMPORT_FILES: usize = 5000;
+const MAX_IMPORT_BYTES: u64 = 500 * 1024 * 1024;
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
+    matches!(
+        base.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn sanitize_cli_stem(raw: &str, fallback: &str, re: &Regex) -> String {
+    let mut clean = re.replace_all(raw, "").trim().replace(' ', "_");
+    if clean.chars().count() > 100 {
+        clean = clean.chars().take(100).collect();
+    }
+    if clean.is_empty() || is_windows_reserved_name(&clean) {
+        fallback.to_string()
+    } else {
+        clean
     }
 }
 
@@ -194,15 +264,7 @@ fn import_cli_path(paths: &AppPaths, arg_path: &str) -> Option<String> {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("Documento_Externo");
-        let clean = re
-            .replace_all(raw_stem, "")
-            .trim()
-            .replace(' ', "_");
-        let stem = if clean.is_empty() {
-            "Documento_Externo".to_string()
-        } else {
-            clean
-        };
+        let stem = sanitize_cli_stem(raw_stem, "Documento_Externo", &re);
 
         let (final_name, proj_dir) = unique_project_dir(&paths.projects_dir, &stem);
         if fs::create_dir_all(&proj_dir).is_err() {
@@ -224,6 +286,7 @@ fn import_cli_path(paths: &AppPaths, arg_path: &str) -> Option<String> {
             tags: Vec::new(),
             auto_resolved_engine: None,
             auto_probe_count: 0,
+            folder: String::new(),
         };
         let _ = meta.save(&proj_dir);
 
@@ -238,15 +301,7 @@ fn import_cli_path(paths: &AppPaths, arg_path: &str) -> Option<String> {
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("Proyecto_Externo");
-        let clean = re
-            .replace_all(raw_name, "")
-            .trim()
-            .replace(' ', "_");
-        let stem = if clean.is_empty() {
-            "Proyecto_Externo".to_string()
-        } else {
-            clean
-        };
+        let stem = sanitize_cli_stem(raw_name, "Proyecto_Externo", &re);
 
         let candidate_dir = paths.projects_dir.join(&stem);
         let canon_projects = fs::canonicalize(&paths.projects_dir)
@@ -271,7 +326,10 @@ fn import_cli_path(paths: &AppPaths, arg_path: &str) -> Option<String> {
         {
             return None;
         }
-        if copy_dir_recursive(&abs_path, &proj_dir).is_err() {
+        let mut file_count = 0usize;
+        let mut total_bytes = 0u64;
+        if copy_dir_recursive(&abs_path, &proj_dir, 0, &mut file_count, &mut total_bytes).is_err() {
+            let _ = fs::remove_dir_all(&proj_dir);
             return None;
         }
 
@@ -284,15 +342,45 @@ fn import_cli_path(paths: &AppPaths, arg_path: &str) -> Option<String> {
     None
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+fn copy_dir_recursive(
+    src: &Path,
+    dst: &Path,
+    depth: usize,
+    file_count: &mut usize,
+    total_bytes: &mut u64,
+) -> std::io::Result<()> {
+    if depth > MAX_IMPORT_DEPTH {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Directorio demasiado profundo para importar",
+        ));
+    }
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            continue;
+        }
         let dest_path = dst.join(entry.file_name());
         if file_type.is_dir() {
-            copy_dir_recursive(&entry.path(), &dest_path)?;
+            copy_dir_recursive(&entry.path(), &dest_path, depth + 1, file_count, total_bytes)?;
         } else if file_type.is_file() {
+            *file_count += 1;
+            if *file_count > MAX_IMPORT_FILES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Demasiados archivos en el directorio a importar",
+                ));
+            }
+            let len = entry.metadata()?.len();
+            *total_bytes = total_bytes.saturating_add(len);
+            if *total_bytes > MAX_IMPORT_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Tamaño máximo de importación excedido (500 MB)",
+                ));
+            }
             fs::copy(entry.path(), dest_path)?;
         }
     }

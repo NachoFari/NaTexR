@@ -214,7 +214,7 @@ function initSplashIntro(force = false, bootTasks = null) {
     }
     if (ui.pct) ui.pct.textContent = '0%';
     if (ui.track) ui.track.setAttribute('aria-valuenow', '0');
-    if (ui.status) ui.status.textContent = isEn ? 'Starting NaTexR v2...' : 'Iniciando NaTexR v2...';
+    if (ui.status) ui.status.textContent = isEn ? 'Starting NaTexR v1.2.0...' : 'Iniciando NaTexR v1.2.0...';
 
     // Modo congelado para capturas y pruebas automatizadas ('splashHold=1')
     if (urlParams.get('splashHold') === '1') {

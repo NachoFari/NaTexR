@@ -2,11 +2,26 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
 use flate2::read::GzDecoder;
 use regex::Regex;
+
+const MAX_SYNCTEX_DECOMPRESSED_BYTES: u64 = 25 * 1024 * 1024;
+
+fn synctex_node_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^[a-zA-Z\[\(\$](\d+),(\d+):(-?\d+),(-?\d+)").expect("valid synctex node regex")
+    })
+}
+
+fn synctex_input_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^Input:(\d+):(.+)$").expect("valid synctex input regex"))
+}
 
 /// A single positioned node extracted from a `.synctex.gz` file.
 #[derive(Debug, Clone, Copy)]
@@ -25,12 +40,46 @@ struct SyncTexData {
 }
 
 /// Resolves the `.synctex.gz` file path for `file` inside `proj_dir`,
-/// falling back to `main.synctex.gz` if `<stem>.synctex.gz` does not exist.
+/// checking subdirectory-relative `<dir>/<stem>.synctex.gz`, then `<stem>.synctex.gz`
+/// at project root, and finally falling back to `main.synctex.gz`.
 fn resolve_synctex_path(proj_dir: &Path, file: &str) -> Option<PathBuf> {
-    let stem = Path::new(file)
+    let norm = file.trim().replace('\\', "/");
+    let stripped = norm.trim_start_matches("./").trim_start_matches('/');
+
+    // Check relative subdirectory path first (e.g. `chapters/intro.tex` -> `chapters/intro.synctex.gz`)
+    if !stripped.is_empty() && !stripped.contains(':') && !stripped.contains('\0') {
+        let mut safe_rel = PathBuf::new();
+        let mut valid = true;
+        for comp in Path::new(stripped).components() {
+            match comp {
+                Component::Normal(s) => safe_rel.push(s),
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    valid = false;
+                    break;
+                }
+            }
+        }
+        if valid && !safe_rel.as_os_str().is_empty() {
+            let rel_synctex = proj_dir.join(safe_rel.with_extension("synctex.gz"));
+            if rel_synctex.is_file() {
+                if let (Ok(canon_root), Ok(canon_cand)) =
+                    (proj_dir.canonicalize(), rel_synctex.canonicalize())
+                {
+                    if canon_cand.starts_with(&canon_root) {
+                        return Some(rel_synctex);
+                    }
+                } else {
+                    return Some(rel_synctex);
+                }
+            }
+        }
+    }
+
+    let stem = Path::new(stripped)
         .file_stem()
         .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && !s.contains("..") && !s.contains(':'))
         .unwrap_or("main");
 
     let candidate = proj_dir.join(format!("{stem}.synctex.gz"));
@@ -66,13 +115,11 @@ fn parse_synctex_file(synctex_path: &Path, target_file: &str) -> SyncTexData {
         }
     };
 
-    let decoder = GzDecoder::new(file);
+    let decoder = GzDecoder::new(file).take(MAX_SYNCTEX_DECOMPRESSED_BYTES);
     let reader = BufReader::new(decoder);
 
-    let node_re = Regex::new(r"^[a-zA-Z\[\(\$](\d+),(\d+):(-?\d+),(-?\d+)")
-        .expect("valid synctex node regex");
-    let input_re = Regex::new(r"^Input:(\d+):(.+)$")
-        .expect("valid synctex input regex");
+    let node_re = synctex_node_regex();
+    let input_re = synctex_input_regex();
 
     let norm_target = normalize_rel_path(target_file);
     let target_filename = Path::new(&norm_target)

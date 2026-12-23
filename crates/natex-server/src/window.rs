@@ -130,7 +130,7 @@ fn percent_encode(input: &str) -> String {
 ///
 /// Blocks forever until the user closes the window, at which point any active tunnel
 /// is cleaned up and the process exits immediately.
-pub fn run_native_window(url: &str, runtime: Arc<RuntimeState>) {
+pub fn run_native_window(url: &str, runtime: Arc<RuntimeState>, host_token: String) {
     let data_dir = webview2_data_dir();
     if let Err(err) = std::fs::create_dir_all(&data_dir) {
         warn!(
@@ -143,12 +143,12 @@ pub fn run_native_window(url: &str, runtime: Arc<RuntimeState>) {
     let _ = WINDOW_PROXY.set(event_loop.create_proxy());
 
     let window = WindowBuilder::new()
-        .with_title("NaTexR v2")
+        .with_title("NaTexR v1.2.0")
         .with_inner_size(LogicalSize::new(1420.0, 900.0))
         .with_min_inner_size(LogicalSize::new(1050.0, 680.0))
         .with_maximized(true)
         .build(&event_loop)
-        .expect("Failed to create native NaTexR v2 window");
+        .expect("Failed to create native NaTexR v1.2.0 window");
     apply_embedded_window_icon(&window);
 
     let mut web_context = WebContext::new(Some(data_dir));
@@ -193,8 +193,9 @@ pub fn run_native_window(url: &str, runtime: Arc<RuntimeState>) {
 
                 if let Some(proj) = project.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                     let nav_url = format!(
-                        "http://localhost:{}/?p={}",
+                        "http://127.0.0.1:{}/__natex_init?t={}&p={}",
                         runtime.port,
+                        percent_encode(&host_token),
                         percent_encode(proj)
                     );
                     if let Err(err) = webview.load_url(&nav_url) {
@@ -211,7 +212,7 @@ pub fn run_native_window(url: &str, runtime: Arc<RuntimeState>) {
                     return;
                 }
                 match WindowBuilder::new()
-                    .with_title("NaTexR v2 — Vista Previa")
+                    .with_title("NaTexR v1.2.0 — Vista Previa")
                     .with_inner_size(LogicalSize::new(760.0, 920.0))
                     .with_min_inner_size(LogicalSize::new(420.0, 480.0))
                     .build(event_loop_target)

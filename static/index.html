@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>NaTexR v2</title>
+    <title>NaTexR v1.2.0</title>
     <link rel="stylesheet" href="/static/css/natex.css">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <link rel="icon" href="/static/img/logo_64.png">
@@ -16,7 +16,8 @@
         (function() {
             try {
                 var p = new URLSearchParams(window.location.search);
-                var t = p.get('theme') || localStorage.getItem('natex_theme') || 'fox';
+                var rawT = p.get('theme') || localStorage.getItem('natex_theme') || 'fox';
+                var t = /^[a-z0-9_-]{1,24}$/i.test(rawT) ? rawT : 'fox';
                 if (t === 'dark') t = 'fox';
                 if (t === 'light') t = 'rabbit';
                 document.documentElement.setAttribute('data-theme', t);
@@ -45,7 +46,7 @@
                 </div>
             </div>
             <div class="splash-title-stack">
-                <span class="splash-brand-name">NaTex<span class="brand-r">R</span><span class="brand-v2-badge">v2</span></span>
+                <span class="splash-brand-name">NaTex<span class="brand-r">R</span><span class="brand-v2-badge">v1.2.0</span></span>
                 <span class="splash-brand-sub" id="splashBrandSub">Studio</span>
             </div>
             <div class="splash-loader-container">
@@ -53,7 +54,7 @@
                     <div class="splash-progress-fill" id="splashProgressFill"></div>
                 </div>
                 <div class="splash-status-row">
-                    <span class="splash-status-text" id="splashStatusText">Iniciando NaTexR v2...</span>
+                    <span class="splash-status-text" id="splashStatusText">Iniciando NaTexR v1.2.0...</span>
                     <span class="splash-progress-pct" id="splashProgressPct">0%</span>
                 </div>
             </div>
@@ -77,7 +78,7 @@
         <div class="brand">
             <img src="/static/img/logo_64.png" alt="NaTexR Logo" class="logo-img" id="brandLogo" style="cursor:pointer;" data-i18n-title="title_go_home" title="Ir al Inicio">
             <div class="brand-text" id="brandText" style="cursor:pointer;" data-i18n-title="title_go_home" title="Ir al Inicio">
-                <span class="brand-name">NaTex<span class="brand-r">R</span><span class="brand-v2-badge">v2</span></span>
+                <span class="brand-name">NaTex<span class="brand-r">R</span><span class="brand-v2-badge">v1.2.0</span></span>
                 <span class="brand-sub">Studio</span>
             </div>
         </div>
@@ -417,7 +418,7 @@
                     <img src="/static/img/logo_64.png" alt="NaTexR Logo" class="dash-brand-logo" draggable="false">
                     <div class="dash-brand-copy">
                         <div class="dash-brand-title-row">
-                            <h1 class="dash-brand-title">NaTex<span class="brand-r">R</span><span class="brand-v2-badge brand-v2-badge-lg">v2</span></h1>
+                            <h1 class="dash-brand-title">NaTex<span class="brand-r">R</span><span class="brand-v2-badge brand-v2-badge-lg">v1.2.0</span></h1>
                             <span class="theme-mascot-icon dash-mascot-badge" aria-hidden="true"></span>
                         </div>
                         <p class="dash-brand-tagline" data-i18n="dashboard_tagline">De la ecuación al PDF en milisegundos.</p>
@@ -897,7 +898,7 @@
                                         </div>
                                     </div>
                                     <div style="display:inline-flex; background:var(--bg-dark); border:1px solid var(--border-color); border-radius:8px; padding:3px; gap:3px;">
-                                        <button type="button" id="btnSettingWrapYes" class="btn-wrap-opt active" style="padding: 6px 16px; font-size: 12.5px; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; background: var(--fox-orange); color: white;" data-i18n="wrap_yes">Sí</button>
+                                        <button type="button" id="btnSettingWrapYes" class="btn-wrap-opt active" style="padding: 6px 16px; font-size: 12.5px; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; background: var(--fox-orange); color: var(--on-accent, #ffffff);" data-i18n="wrap_yes">Sí</button>
                                         <button type="button" id="btnSettingWrapNo" class="btn-wrap-opt" style="padding: 6px 16px; font-size: 12.5px; border: none; border-radius: 6px; cursor: pointer; font-weight: 500; background: transparent; color: var(--text-muted);" data-i18n="wrap_no">No</button>
                                     </div>
                                 </div>
@@ -909,7 +910,7 @@
                                     <div>
                                         <label class="settings-label" style="margin-bottom: 4px;"><span data-icon="rocket" data-icon-size="14"></span> <span data-i18n="updates_title">Actualizaciones de NaTexR:</span></label>
                                         <div id="updateStatusText" style="font-size: 12.5px; color: var(--text-muted);">
-                                            <span data-i18n="updates_current_ver">Versión instalada:</span> <strong id="installedVersionLabel">v1.1.0</strong>
+                                            <span data-i18n="updates_current_ver">Versión instalada:</span> <strong id="installedVersionLabel">v1.2.0</strong>
                                         </div>
                                     </div>
                                     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
@@ -1130,7 +1131,7 @@
                                 <div id="aiPanelGemini" class="ai-provider-panel">
                                     <label class="settings-label" for="inputApiKey"><span data-i18n="gemini_key_label">Clave de API de Google Gemini:</span></label>
                                     <p class="text-muted" style="margin-bottom:8px; font-size:12.5px;" data-i18n="gemini_key_desc">
-                                        Obtén tu clave de API en <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--fox-orange);">Google AI Studio</a>.
+                                        Obtén tu clave de API en <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--fox-orange);">Google AI Studio</a>.
                                     </p>
                                     <input type="password" id="inputApiKey" data-i18n-placeholder="ai_key_placeholder" placeholder="Coloca tu clave API aquí" style="width:100%; padding:10px 12px; border-radius:8px; background:var(--bg-dark); color:var(--text-main); border:1px solid var(--border-color); font-size:13.5px;" />
                                 </div>
@@ -1139,12 +1140,12 @@
                                 <div id="aiPanelOpenai" class="ai-provider-panel hidden">
                                     <label class="settings-label" for="inputApiKeyOpenai"><span data-i18n="openai_key_label">Clave de API de OpenAI:</span></label>
                                     <p class="text-muted" style="margin-bottom:8px; font-size:12.5px;" data-i18n="openai_key_desc">
-                                        Obtén tu API key en <a href="https://platform.openai.com/api-keys" target="_blank" style="color:var(--fox-orange);">OpenAI Platform</a>.
+                                        Obtén tu API key en <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer" style="color:var(--fox-orange);">OpenAI Platform</a>.
                                     </p>
                                     <input type="password" id="inputApiKeyOpenai" data-i18n-placeholder="ai_key_placeholder" placeholder="Coloca tu clave API aquí" style="width:100%; padding:10px 12px; border-radius:8px; background:var(--bg-dark); color:var(--text-main); border:1px solid var(--border-color); font-size:13.5px;" />
                                     <p class="text-muted" style="margin-top:8px; font-size:12px; color:#ffaa00; display:flex; align-items:center; gap:6px;">
                                         <span data-icon="mic" data-icon-size="13" data-icon-class="nx-icon-warn"></span>
-                                        <span data-i18n="ai_panel_voice_only_gemini"><em>El Dictáfono de voz a PDF solo está disponible con la API gratuita de <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--fox-orange); text-decoration:underline;">Google Gemini</a>.</em></span>
+                                        <span data-i18n="ai_panel_voice_only_gemini"><em>El Dictáfono de voz a PDF solo está disponible con la API gratuita de <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--fox-orange); text-decoration:underline;">Google Gemini</a>.</em></span>
                                     </p>
                                 </div>
 
@@ -1152,12 +1153,12 @@
                                 <div id="aiPanelClaude" class="ai-provider-panel hidden">
                                     <label class="settings-label" for="inputApiKeyClaude"><span data-i18n="claude_key_label">Clave de API de Anthropic Claude:</span></label>
                                     <p class="text-muted" style="margin-bottom:8px; font-size:12.5px;" data-i18n="claude_key_desc">
-                                        Obtén tu API key en <a href="https://console.anthropic.com/settings/keys" target="_blank" style="color:var(--fox-orange);">Anthropic Console</a>.
+                                        Obtén tu API key en <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer" style="color:var(--fox-orange);">Anthropic Console</a>.
                                     </p>
                                     <input type="password" id="inputApiKeyClaude" data-i18n-placeholder="ai_key_placeholder" placeholder="Coloca tu clave API aquí" style="width:100%; padding:10px 12px; border-radius:8px; background:var(--bg-dark); color:var(--text-main); border:1px solid var(--border-color); font-size:13.5px;" />
                                     <p class="text-muted" style="margin-top:8px; font-size:12px; color:#ffaa00; display:flex; align-items:center; gap:6px;">
                                         <span data-icon="mic" data-icon-size="13" data-icon-class="nx-icon-warn"></span>
-                                        <span data-i18n="ai_panel_voice_only_gemini"><em>El Dictáfono de voz a PDF solo está disponible con la API gratuita de <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--fox-orange); text-decoration:underline;">Google Gemini</a>.</em></span>
+                                        <span data-i18n="ai_panel_voice_only_gemini"><em>El Dictáfono de voz a PDF solo está disponible con la API gratuita de <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--fox-orange); text-decoration:underline;">Google Gemini</a>.</em></span>
                                     </p>
                                 </div>
 
@@ -1165,12 +1166,12 @@
                                 <div id="aiPanelNvidia" class="ai-provider-panel hidden">
                                     <label class="settings-label" for="inputApiKeyNvidia"><span data-i18n="nvidia_key_label">Clave de API de NVIDIA NIM:</span></label>
                                     <p class="text-muted" style="margin-bottom:8px; font-size:12.5px;" data-i18n="nvidia_key_desc">
-                                        Obtén tu API key en <a href="https://build.nvidia.com/" target="_blank" style="color:var(--fox-orange);">NVIDIA NIM Catalog</a>.
+                                        Obtén tu API key en <a href="https://build.nvidia.com/" target="_blank" rel="noopener noreferrer" style="color:var(--fox-orange);">NVIDIA NIM Catalog</a>.
                                     </p>
                                     <input type="password" id="inputApiKeyNvidia" data-i18n-placeholder="ai_key_placeholder" placeholder="Coloca tu clave API aquí" style="width:100%; padding:10px 12px; border-radius:8px; background:var(--bg-dark); color:var(--text-main); border:1px solid var(--border-color); font-size:13.5px;" />
                                     <p class="text-muted" style="margin-top:8px; font-size:12px; color:#ffaa00; display:flex; align-items:center; gap:6px;">
                                         <span data-icon="mic" data-icon-size="13" data-icon-class="nx-icon-warn"></span>
-                                        <span data-i18n="ai_panel_voice_only_gemini"><em>El Dictáfono de voz a PDF solo está disponible con la API gratuita de <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--fox-orange); text-decoration:underline;">Google Gemini</a>.</em></span>
+                                        <span data-i18n="ai_panel_voice_only_gemini"><em>El Dictáfono de voz a PDF solo está disponible con la API gratuita de <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--fox-orange); text-decoration:underline;">Google Gemini</a>.</em></span>
                                     </p>
                                 </div>
 
@@ -1183,7 +1184,7 @@
                                     <p class="text-muted" style="margin-top:6px; font-size:12px;" data-i18n="custom_hint">Compatible con Ollama, LM Studio, vLLM y proxies locales OpenAI.</p>
                                     <p class="text-muted" style="margin-top:6px; font-size:12px; color:#ffaa00; display:flex; align-items:center; gap:6px;">
                                         <span data-icon="mic" data-icon-size="13" data-icon-class="nx-icon-warn"></span>
-                                        <span data-i18n="ai_panel_voice_only_gemini"><em>El Dictáfono de voz a PDF solo está disponible con la API gratuita de <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--fox-orange); text-decoration:underline;">Google Gemini</a>.</em></span>
+                                        <span data-i18n="ai_panel_voice_only_gemini"><em>El Dictáfono de voz a PDF solo está disponible con la API gratuita de <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--fox-orange); text-decoration:underline;">Google Gemini</a>.</em></span>
                                     </p>
                                 </div>
 
@@ -1497,9 +1498,9 @@
             </div>
 
             <div class="updater-version-strip">
-                <span class="updater-ver-pill" id="updModalCurrentVer" data-i18n-title="upd_installed_ver_title" title="Versión instalada">v1.0.0</span>
+                <span class="updater-ver-pill" id="updModalCurrentVer" data-i18n-title="upd_installed_ver_title" title="Versión instalada">v1.2.0</span>
                 <span data-icon="arrowRight" data-icon-size="16" style="color:var(--fox-orange);"></span>
-                <span class="updater-ver-pill is-new" id="updModalLatestVer" data-i18n-title="upd_new_ver_title" title="Nueva versión">v1.1.0</span>
+                <span class="updater-ver-pill is-new" id="updModalLatestVer" data-i18n-title="upd_new_ver_title" title="Nueva versión">v1.2.0</span>
             </div>
 
             <div id="updModalReleaseNotes" class="updater-notes-box"></div>
@@ -1520,7 +1521,7 @@
             <div id="updModalError" class="updater-error-box hidden"></div>
 
             <div class="updater-actions-row">
-                <a id="linkUpdModalReleases" href="https://github.com/NachoFari/NaTexR/releases" target="_blank" class="btn-ghost" style="font-size:12px; padding:6px 10px; text-decoration:none; display:inline-flex; align-items:center; gap:5px;">
+                <a id="linkUpdModalReleases" href="https://github.com/NachoFari/NaTexR/releases" target="_blank" rel="noopener noreferrer" class="btn-ghost" style="font-size:12px; padding:6px 10px; text-decoration:none; display:inline-flex; align-items:center; gap:5px;">
                     <span data-icon="external" data-icon-size="13"></span>
                     <span data-i18n="upd_go_github_releases">Ir a GitHub Releases</span>
                 </a>
@@ -1543,7 +1544,7 @@
                     <span class="whats-new-hero-icon" data-icon="sparkles" data-icon-size="20"></span>
                     <div>
                         <h3 class="dialog-modal-title" id="whatsNewTitle" style="margin:0;" data-i18n="whats_new_title">¡Actualizado! Esto es lo nuevo</h3>
-                        <div style="font-size:12px; color:var(--text-muted); margin-top:2px;"><span data-i18n="updates_current_ver">Versión instalada:</span> <strong id="whatsNewVersionLabel" style="color:var(--fox-orange);">v1.0.0</strong></div>
+                        <div style="font-size:12px; color:var(--text-muted); margin-top:2px;"><span data-i18n="updates_current_ver">Versión instalada:</span> <strong id="whatsNewVersionLabel" style="color:var(--fox-orange);">v1.2.0</strong></div>
                     </div>
                 </div>
                 <button type="button" class="modal-close" id="btnCloseWhatsNew" data-i18n-title="btn_close" title="Cerrar">&times;</button>

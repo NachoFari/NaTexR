@@ -103,47 +103,85 @@
         let ctrl = false;
         let alt = false;
         let shift = false;
-        let meta = false;
         let key = '';
         parts.forEach((p) => {
             const low = p.toLowerCase();
-            if (low === 'ctrl' || low === 'control') ctrl = true;
+            if (low === 'ctrl' || low === 'control' || low === 'meta' || low === 'cmd' || low === 'super') ctrl = true;
             else if (low === 'alt' || low === 'option') alt = true;
             else if (low === 'shift') shift = true;
-            else if (low === 'meta' || low === 'cmd' || low === 'super') meta = true;
+            else if (low === 'space' || low === ' ') key = 'Space';
+            else if (low === 'esc' || low === 'escape') key = 'Escape';
+            else if (/^f\d{1,2}$/i.test(p)) key = p.toUpperCase();
             else key = p.length === 1 ? p.toUpperCase() : p.charAt(0).toUpperCase() + p.slice(1);
         });
+        if (!key) return '';
         const out = [];
         if (ctrl) out.push('Ctrl');
-        if (meta) out.push('Meta');
         if (alt) out.push('Alt');
         if (shift) out.push('Shift');
-        if (key) out.push(key);
+        out.push(key);
         return out.join('+');
     }
 
     function comboFromKeyboardEvent(e) {
-        const key = e.key;
-        if (!key) return '';
+        if (!e) return '';
+        const key = e.key || '';
         const low = key.toLowerCase();
         if (low === 'control' || low === 'shift' || low === 'alt' || low === 'meta') {
             return '';
         }
         const out = [];
-        if (e.ctrlKey) out.push('Ctrl');
-        if (e.metaKey) out.push('Meta');
+        if (e.ctrlKey || e.metaKey) out.push('Ctrl');
         if (e.altKey) out.push('Alt');
         if (e.shiftKey) out.push('Shift');
 
         let keyLabel = key;
         if (key === ' ') keyLabel = 'Space';
+        else if (e.code && /^Key[A-Z]$/.test(e.code)) keyLabel = e.code.slice(3);
+        else if (e.code && /^Digit[0-9]$/.test(e.code)) keyLabel = e.code.slice(5);
         else if (key === ',') keyLabel = ',';
-        else if (key.length === 1) keyLabel = key.toUpperCase();
         else if (/^f\d{1,2}$/i.test(key)) keyLabel = key.toUpperCase();
-        else keyLabel = key.charAt(0).toUpperCase() + key.slice(1);
+        else if (key === 'Esc' || key === 'Escape') keyLabel = 'Escape';
+        else if (key.length === 1) keyLabel = key.toUpperCase();
+        else if (key.length > 1) keyLabel = key.charAt(0).toUpperCase() + key.slice(1);
+        else return '';
 
         out.push(keyLabel);
         return out.join('+');
+    }
+
+    function getActiveKeybinding(actionId) {
+        if (!actionId) return '';
+        const cur = customKeybindings && customKeybindings[actionId];
+        if (typeof cur === 'string' && cur.trim()) return normalizeComboString(cur);
+        return DEFAULT_KEYBINDINGS[actionId] ? normalizeComboString(DEFAULT_KEYBINDINGS[actionId]) : '';
+    }
+
+    function getCustomBinding(actionId) {
+        if (!actionId) return '';
+        const active = getActiveKeybinding(actionId);
+        const def = DEFAULT_KEYBINDINGS[actionId] ? normalizeComboString(DEFAULT_KEYBINDINGS[actionId]) : '';
+        if (active && def && active !== def) return active;
+        return '';
+    }
+
+    function ensureFeaturesAutoSavePill() {
+        const pane = document.getElementById('settingsPaneFeatures');
+        if (!pane) return;
+        const header = pane.querySelector('.settings-pane-header');
+        if (!header) return;
+        const isEn = isEnLang();
+        let pill = document.getElementById('featuresAutoSavePill');
+        if (!pill) {
+            pill = document.createElement('span');
+            pill.id = 'featuresAutoSavePill';
+            pill.style.cssText = 'display:inline-flex;align-items:center;gap:5px;margin-top:8px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;color:#10B981;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.28);width:fit-content;';
+            header.appendChild(pill);
+        }
+        pill.innerHTML = `${sfIcon('checkCircle', 12, 'nx-icon-ok')} <span>${isEn ? 'Auto-saved' : 'Auto-guardado activo'}</span>`;
+        pill.title = isEn
+            ? 'Toggles and shortcuts save immediately when changed.'
+            : 'Los interruptores y atajos se guardan al instante al cambiarlos.';
     }
 
     let featurePrefs = loadStoredPrefs();
@@ -310,7 +348,7 @@
             row.innerHTML = `
                 <div class="shortcut-label-wrap">
                     <span class="shortcut-label">${sfEscape(isEn ? def.labelEn : def.labelEs)}</span>
-                    <span class="shortcut-action-id">${sfEscape(def.id)}</span>
+                    <span class="shortcut-action-id">${sfEscape(def.id)}${isRecording ? ` · <span style="color:var(--fox-orange);font-weight:600;">${isEn ? 'Backspace/Del to reset · Esc to cancel' : 'Backspace/Del para restablecer · Esc para cancelar'}</span>` : ''}</span>
                 </div>
                 <div class="shortcut-controls">
                     <kbd class="shortcut-kbd">${sfEscape(isRecording ? (isEn ? 'Press keys...' : 'Pulsa una tecla...') : combo)}</kbd>
@@ -328,6 +366,10 @@
                         recordingActionId = def.id;
                         window.__natexRecordingShortcut = true;
                         renderShortcutsList();
+                        const recBtn = list.querySelector(`.shortcut-row[data-action-id="${def.id}"] .btn-shortcut-change`);
+                        if (recBtn && typeof recBtn.focus === 'function') {
+                            try { recBtn.focus({ preventScroll: true }); } catch (_) { recBtn.focus(); }
+                        }
                     }
                 };
             }
@@ -636,11 +678,42 @@
             html += `<div class="history-diff-notice">${sfIcon('warning', 13, 'nx-icon-warn')} ${isEnLang() ? 'Large file: showing simplified diff for instant preview.' : 'Archivo extenso: mostrando comparación simplificada para mantener fluidez.'}</div>`;
         }
 
+        const CONTEXT_LINES = 3;
+        const totalRows = diff.rows.length;
+        const keep = new Uint8Array(totalRows);
+        let changedCount = 0;
+        for (let i = 0; i < totalRows; i++) {
+            if (diff.rows[i].type !== 'unchanged') {
+                changedCount++;
+                const from = Math.max(0, i - CONTEXT_LINES);
+                const to = Math.min(totalRows - 1, i + CONTEXT_LINES);
+                for (let k = from; k <= to; k++) keep[k] = 1;
+            }
+        }
+
         const MAX_RENDER_ROWS = 4000;
-        const rowsToShow = diff.rows.slice(0, MAX_RENDER_ROWS);
+        let renderedRows = 0;
+        let capped = false;
+        let i = 0;
         html += '<table class="history-diff-table"><tbody>';
-        for (let i = 0; i < rowsToShow.length; i++) {
-            const r = rowsToShow[i];
+        while (i < totalRows) {
+            if (!keep[i]) {
+                let gapStart = i;
+                while (i < totalRows && !keep[i]) i++;
+                const gapCount = i - gapStart;
+                const dividerLabel = isEnLang()
+                    ? `⋯ ${gapCount} unchanged ${gapCount === 1 ? 'line' : 'lines'}`
+                    : `⋯ ${gapCount} ${gapCount === 1 ? 'línea sin cambios' : 'líneas sin cambios'}`;
+                html += `<tr class="history-diff-row history-diff-divider"><td colspan="4" style="padding:4px 10px;font-size:11px;color:var(--text-muted);background:color-mix(in srgb, var(--bg-elevated) 75%, transparent);border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle);text-align:center;user-select:none;">${sfEscape(dividerLabel)}</td></tr>`;
+                continue;
+            }
+
+            if (renderedRows >= MAX_RENDER_ROWS) {
+                capped = true;
+                break;
+            }
+
+            const r = diff.rows[i];
             const cls = r.type === 'added' ? 'diff-added' : (r.type === 'removed' ? 'diff-removed' : 'diff-unchanged');
             const sign = r.type === 'added' ? '+' : (r.type === 'removed' ? '-' : ' ');
             html += `<tr class="history-diff-row ${cls}">` +
@@ -649,10 +722,12 @@
                 `<td class="history-diff-sign">${sign}</td>` +
                 `<td class="history-diff-code">${sfEscape(r.text)}</td>` +
                 `</tr>`;
+            renderedRows++;
+            i++;
         }
         html += '</tbody></table>';
-        if (diff.rows.length > MAX_RENDER_ROWS) {
-            html += `<div class="history-diff-notice">${sfIcon('info', 13)} ${isEnLang() ? `Showing first ${MAX_RENDER_ROWS} lines of diff.` : `Mostrando las primeras ${MAX_RENDER_ROWS} líneas de diferencias.`}</div>`;
+        if (capped) {
+            html += `<div class="history-diff-notice">${sfIcon('info', 13)} ${isEnLang() ? `Showing first ${MAX_RENDER_ROWS} diff hunk lines (${changedCount} total changes).` : `Mostrando las primeras ${MAX_RENDER_ROWS} líneas con cambios (${changedCount} cambios en total).`}</div>`;
         }
 
         diffBox.innerHTML = html;
@@ -720,7 +795,7 @@
         if (headerEl && !headerEl._natexObserver) {
             const obs = new MutationObserver(() => {
                 if (modal && !modal.classList.contains('hidden')) {
-                    renderHistoryDiff(true);
+                    renderHistoryDiff(false);
                 }
             });
             obs.observe(headerEl, { childList: true, characterData: true, subtree: true });
@@ -733,6 +808,7 @@
     // ----------------------------------------------------------------------
     function initSettingsFeatures() {
         syncGlobalPrefsObject();
+        ensureFeaturesAutoSavePill();
         bindFeatureToggles();
         renderShortcutsList();
         initShortcutsRecording();
@@ -757,6 +833,7 @@
     }
 
     function refreshSettingsFeaturesLanguage() {
+        ensureFeaturesAutoSavePill();
         renderShortcutsList();
         renderHistoryDiff(true);
     }
@@ -768,6 +845,8 @@
     window.setHistoryViewMode = setHistoryViewMode;
     window.renderHistoryDiff = renderHistoryDiff;
     window.refreshSettingsFeaturesLanguage = refreshSettingsFeaturesLanguage;
+    window.natexGetActiveKeybinding = getActiveKeybinding;
+    window.natexGetCustomBinding = getCustomBinding;
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', initSettingsFeatures);

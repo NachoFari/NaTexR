@@ -241,11 +241,105 @@ async function uploadFileToProject(file, targetFolder = '') {
     });
 }
 
-const expandedFolders = new Set(JSON.parse(localStorage.getItem('natex_expanded_folders') || '["Test"]'));
+function loadExpandedFolders() {
+    try {
+        const raw = localStorage.getItem('natex_expanded_folders');
+        if (!raw) return new Set(['Test']);
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return new Set(['Test']);
+        return new Set(parsed.filter(item => typeof item === 'string' && item.trim().length > 0));
+    } catch (_) {
+        return new Set(['Test']);
+    }
+}
+
+const expandedFolders = loadExpandedFolders();
 function saveExpandedFolders() {
     try {
         localStorage.setItem('natex_expanded_folders', JSON.stringify([...expandedFolders]));
     } catch(e) {}
+}
+
+function remapExpandedFoldersPrefix(oldPath, newPath) {
+    const cleanOld = String(oldPath || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!cleanOld) return;
+    const cleanNew = newPath ? String(newPath).replace(/\\/g, '/').replace(/\/+$/, '') : null;
+    const nextEntries = [];
+    for (const entry of expandedFolders) {
+        if (entry === cleanOld || entry.startsWith(cleanOld + '/')) {
+            if (cleanNew) {
+                const suffix = entry.slice(cleanOld.length);
+                nextEntries.push(cleanNew + suffix);
+            }
+        } else {
+            nextEntries.push(entry);
+        }
+    }
+    expandedFolders.clear();
+    nextEntries.forEach(p => expandedFolders.add(p));
+    saveExpandedFolders();
+}
+
+function remapOpenTabsAndCurrentFile(oldPath, newPath) {
+    const cleanOld = String(oldPath || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!cleanOld) return;
+    const cleanNew = newPath ? String(newPath).replace(/\\/g, '/').replace(/\/+$/, '') : null;
+    const fallbackMain = (typeof isTypstProject === 'function' && isTypstProject()) ? 'main.typ' : 'main.tex';
+
+    if (typeof openFileTabs !== 'undefined' && Array.isArray(openFileTabs)) {
+        const remapped = [];
+        const seen = new Set();
+        for (const tab of openFileTabs) {
+            if (typeof tab !== 'string') continue;
+            const normTab = tab.replace(/\\/g, '/');
+            let target = normTab;
+            if (normTab === cleanOld || normTab.startsWith(cleanOld + '/')) {
+                if (!cleanNew) continue;
+                target = cleanNew + normTab.slice(cleanOld.length);
+            }
+            if (!seen.has(target)) {
+                seen.add(target);
+                remapped.push(target);
+            }
+        }
+        openFileTabs.length = 0;
+        remapped.forEach(t => openFileTabs.push(t));
+    }
+
+    if (typeof currentOpenFile === 'string' && currentOpenFile) {
+        const normCur = currentOpenFile.replace(/\\/g, '/');
+        if (normCur === cleanOld || normCur.startsWith(cleanOld + '/')) {
+            if (cleanNew) {
+                currentOpenFile = cleanNew + normCur.slice(cleanOld.length);
+            } else {
+                const remaining = (typeof openFileTabs !== 'undefined' && Array.isArray(openFileTabs) && openFileTabs.length > 0)
+                    ? openFileTabs[0]
+                    : fallbackMain;
+                currentOpenFile = remaining;
+            }
+        }
+    }
+
+    if (typeof renderOpenFileTabs === 'function') {
+        renderOpenFileTabs();
+    }
+}
+
+async function openProjectFolderInExplorer(pathHint) {
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    try {
+        const res = await fetch('/api/project/open_folder', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: currentProject, file: pathHint || '' })
+        });
+        const data = await res.json();
+        if (!data.success && typeof showToast === 'function') {
+            showToast(data.error || (isEn ? 'Could not open folder' : 'No se pudo abrir la carpeta'), 'error');
+        }
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(String(err), 'error');
+    }
 }
 
 let draggedItemPath = null;
@@ -282,12 +376,9 @@ async function moveTreeItem(srcPath, destFolder = '') {
                 expandedFolders.add(cleanDest);
                 saveExpandedFolders();
             }
-            if (currentOpenFile === cleanSrc) {
-                currentOpenFile = data.new_path || (cleanDest ? `${cleanDest}/${cleanSrc.split('/').pop()}` : cleanSrc.split('/').pop());
-            } else if (currentOpenFile && currentOpenFile.startsWith(cleanSrc + '/')) {
-                const sub = currentOpenFile.substring(cleanSrc.length);
-                currentOpenFile = (data.new_path || cleanDest) + sub;
-            }
+            const targetNewPath = data.new_path || (cleanDest ? `${cleanDest}/${cleanSrc.split('/').pop()}` : cleanSrc.split('/').pop());
+            remapExpandedFoldersPrefix(cleanSrc, targetNewPath);
+            remapOpenTabsAndCurrentFile(cleanSrc, targetNewPath);
             await loadProjectCode(currentProject, currentOpenFile);
         } else {
             showToast(data.error || (currentLanguage === 'en' ? 'Error moving item' : 'Error al mover elemento'), 'error');
@@ -484,6 +575,13 @@ function renderFileTree(files) {
                 childrenContainer.style.display = nowExpanded ? 'block' : 'none';
             };
 
+            // Menú contextual clic derecho en carpeta
+            folderRow.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openFolderContextMenu(node, e);
+            });
+
             wrapper.appendChild(folderRow);
             wrapper.appendChild(childrenContainer);
             return wrapper;
@@ -559,6 +657,13 @@ function renderFileTree(files) {
                 }
             };
 
+            // Menú contextual clic derecho en archivo (incluye main.tex / main.typ)
+            fileRow.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openFileContextMenu(node, e);
+            });
+
             wrapper.appendChild(fileRow);
             return wrapper;
         }
@@ -571,25 +676,112 @@ function renderFileTree(files) {
     setupTreeContainerDnD();
 }
 
+let _activeFileCtxCleanup = null;
+
 function closeAllFileContextMenus() {
+    if (typeof _activeFileCtxCleanup === 'function') {
+        _activeFileCtxCleanup();
+        _activeFileCtxCleanup = null;
+    }
     const existing = document.getElementById('activeFileContextMenu');
     if (existing) existing.remove();
 }
 
+function positionSidebarContextMenu(menu, event) {
+    const MARGIN = 8;
+    menu.style.visibility = 'hidden';
+    menu.style.left = '0px';
+    menu.style.top = '0px';
+    document.body.appendChild(menu);
+
+    let anchorX = MARGIN;
+    let anchorY = MARGIN;
+    if (event && event.type === 'contextmenu' && typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+        anchorX = event.clientX;
+        anchorY = event.clientY;
+    } else if (event && event.target && typeof event.target.getBoundingClientRect === 'function') {
+        const btnRect = event.target.getBoundingClientRect();
+        anchorX = Math.max(MARGIN, btnRect.right - 160);
+        anchorY = btnRect.bottom + 4;
+    }
+
+    const rect = menu.getBoundingClientRect();
+    const maxLeft = Math.max(MARGIN, window.innerWidth - rect.width - MARGIN);
+    const maxTop = Math.max(MARGIN, window.innerHeight - rect.height - MARGIN);
+    const clampedLeft = Math.max(MARGIN, Math.min(anchorX, maxLeft));
+    const clampedTop = Math.max(MARGIN, Math.min(anchorY, maxTop));
+
+    menu.style.left = `${clampedLeft}px`;
+    menu.style.top = `${clampedTop}px`;
+    menu.style.visibility = '';
+
+    const onOutsideClick = (e) => {
+        if (!menu.contains(e.target)) closeAllFileContextMenus();
+    };
+    const onKeyDown = (e) => {
+        if (e.key === 'Escape') closeAllFileContextMenus();
+    };
+    const onViewportChange = () => closeAllFileContextMenus();
+
+    const timer = setTimeout(() => {
+        document.addEventListener('mousedown', onOutsideClick, true);
+        document.addEventListener('keydown', onKeyDown, true);
+        window.addEventListener('resize', onViewportChange);
+        window.addEventListener('scroll', onViewportChange, true);
+    }, 0);
+
+    _activeFileCtxCleanup = () => {
+        clearTimeout(timer);
+        document.removeEventListener('mousedown', onOutsideClick, true);
+        document.removeEventListener('keydown', onKeyDown, true);
+        window.removeEventListener('resize', onViewportChange);
+        window.removeEventListener('scroll', onViewportChange, true);
+    };
+}
+
+function createSidebarCtxItem(iconName, label, opts = {}) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'nx-ctx-item' + (opts.danger ? ' is-danger' : '');
+    btn.setAttribute('role', 'menuitem');
+    if (opts.title) btn.title = opts.title;
+    if (opts.disabled) {
+        btn.disabled = true;
+        btn.setAttribute('aria-disabled', 'true');
+        btn.style.opacity = '0.45';
+        btn.style.cursor = 'not-allowed';
+        btn.style.pointerEvents = 'none';
+    }
+    btn.innerHTML = sbIcon(iconName, 14) + ' <span>' + escapeHtml(label) + '</span>';
+    return btn;
+}
+
+function createSidebarCtxDivider() {
+    const div = document.createElement('div');
+    div.className = 'nx-ctx-divider';
+    div.setAttribute('role', 'separator');
+    return div;
+}
+
 function openFolderContextMenu(folder, event) {
     closeAllFileContextMenus();
+    if (typeof window.closeGlobalContextMenu === 'function') window.closeGlobalContextMenu();
 
     const menu = document.createElement('div');
-    menu.className = 'file-context-menu';
+    menu.className = 'nx-context-menu';
     menu.id = 'activeFileContextMenu';
+    menu.setAttribute('role', 'menu');
 
     const folderPath = folder.path || folder.name;
     const isEn = currentLanguage === 'en';
 
+    const header = document.createElement('div');
+    header.className = 'nx-ctx-header';
+    header.textContent = folder.name;
+    menu.appendChild(header);
+
     // 1. Nuevo archivo aquí
-    const btnNewFile = document.createElement('button');
-    btnNewFile.className = 'file-context-item';
-    btnNewFile.innerHTML = sbIcon('fileGeneric', 14) + ' <span>' + (isEn ? 'New File Here' : 'Nuevo Archivo Aquí') + '</span>';
+    const btnNewFile = createSidebarCtxItem('fileGeneric', isEn ? 'New File Here' : 'Nuevo Archivo Aquí');
     btnNewFile.onclick = async (e) => {
         e.stopPropagation();
         closeAllFileContextMenus();
@@ -625,9 +817,7 @@ function openFolderContextMenu(folder, event) {
     };
 
     // 2. Nueva subcarpeta aquí
-    const btnNewSubfolder = document.createElement('button');
-    btnNewSubfolder.className = 'file-context-item';
-    btnNewSubfolder.innerHTML = sbIcon('folder', 14) + ' <span>' + (isEn ? 'New Subfolder' : 'Nueva Subcarpeta') + '</span>';
+    const btnNewSubfolder = createSidebarCtxItem('folder', isEn ? 'New Subfolder' : 'Nueva Subcarpeta');
     btnNewSubfolder.onclick = async (e) => {
         e.stopPropagation();
         closeAllFileContextMenus();
@@ -659,10 +849,24 @@ function openFolderContextMenu(folder, event) {
         } catch (err) { showToast(String(err), 'error'); }
     };
 
-    // 3. Renombrar carpeta
-    const btnRename = document.createElement('button');
-    btnRename.className = 'file-context-item';
-    btnRename.innerHTML = sbIcon('edit', 14) + ' <span>' + (isEn ? 'Rename Folder' : 'Renombrar Carpeta') + '</span>';
+    // 3. Copiar ruta / Abrir en explorador
+    const btnCopyPath = createSidebarCtxItem('copy', isEn ? 'Copy Path' : 'Copiar Ruta');
+    btnCopyPath.onclick = (e) => {
+        e.stopPropagation();
+        closeAllFileContextMenus();
+        navigator.clipboard?.writeText(folderPath).catch(() => {});
+        showToast(isEn ? 'Path copied to clipboard!' : '¡Ruta copiada al portapapeles!', 'success');
+    };
+
+    const btnOpenExplorer = createSidebarCtxItem('folderOpen', isEn ? 'Open in Explorer' : 'Abrir en explorador');
+    btnOpenExplorer.onclick = (e) => {
+        e.stopPropagation();
+        closeAllFileContextMenus();
+        openProjectFolderInExplorer(folderPath);
+    };
+
+    // 4. Renombrar carpeta
+    const btnRename = createSidebarCtxItem('edit', isEn ? 'Rename Folder' : 'Renombrar Carpeta');
     btnRename.onclick = async (e) => {
         e.stopPropagation();
         closeAllFileContextMenus();
@@ -685,9 +889,11 @@ function openFolderContextMenu(folder, event) {
             });
             const data = await res.json();
             if (data.success) {
-                expandedFolders.delete(folderPath);
-                expandedFolders.add(data.new_filename || cleanName);
-                saveExpandedFolders();
+                const updatedPath = data.new_filename || (folderPath.includes('/')
+                    ? folderPath.slice(0, folderPath.lastIndexOf('/') + 1) + cleanName
+                    : cleanName);
+                remapExpandedFoldersPrefix(folderPath, updatedPath);
+                remapOpenTabsAndCurrentFile(folderPath, updatedPath);
                 await loadProjectCode(currentProject, currentOpenFile);
             } else {
                 showToast(data.error || (isEn ? 'Error renaming folder' : 'Error al renombrar carpeta'), 'error');
@@ -695,10 +901,8 @@ function openFolderContextMenu(folder, event) {
         } catch (err) { showToast(String(err), 'error'); }
     };
 
-    // 4. Eliminar carpeta
-    const btnDelete = document.createElement('button');
-    btnDelete.className = 'file-context-item text-danger';
-    btnDelete.innerHTML = sbIcon('trash', 14) + ' <span>' + (isEn ? 'Delete Folder' : 'Eliminar Carpeta') + '</span>';
+    // 5. Eliminar carpeta
+    const btnDelete = createSidebarCtxItem('trash', isEn ? 'Delete Folder' : 'Eliminar Carpeta', { danger: true });
     btnDelete.onclick = async (e) => {
         e.stopPropagation();
         closeAllFileContextMenus();
@@ -720,11 +924,8 @@ function openFolderContextMenu(folder, event) {
             });
             const data = await res.json();
             if (data.success) {
-                expandedFolders.delete(folderPath);
-                saveExpandedFolders();
-                if (currentOpenFile && (currentOpenFile === folderPath || currentOpenFile.startsWith(folderPath + '/'))) {
-                    currentOpenFile = (typeof isTypstProject === 'function' && isTypstProject()) ? 'main.typ' : 'main.tex';
-                }
+                remapExpandedFoldersPrefix(folderPath, null);
+                remapOpenTabsAndCurrentFile(folderPath, null);
                 await loadProjectCode(currentProject, currentOpenFile);
             } else {
                 showToast(data.error || (isEn ? 'Error deleting folder' : 'Error al eliminar carpeta'), 'error');
@@ -734,129 +935,139 @@ function openFolderContextMenu(folder, event) {
 
     menu.appendChild(btnNewFile);
     menu.appendChild(btnNewSubfolder);
+    menu.appendChild(createSidebarCtxDivider());
+    menu.appendChild(btnCopyPath);
+    menu.appendChild(btnOpenExplorer);
+    menu.appendChild(createSidebarCtxDivider());
     menu.appendChild(btnRename);
     menu.appendChild(btnDelete);
-    document.body.appendChild(menu);
 
-    const btnRect = event.target.getBoundingClientRect();
-    menu.style.top = `${btnRect.bottom + 4}px`;
-    menu.style.left = `${Math.max(10, btnRect.right - 140)}px`;
-
-    const closeHandler = (e) => {
-        if (!menu.contains(e.target)) {
-            closeAllFileContextMenus();
-            document.removeEventListener('click', closeHandler);
-        }
-    };
-    setTimeout(() => document.addEventListener('click', closeHandler), 10);
+    positionSidebarContextMenu(menu, event);
 }
 
 function openFileContextMenu(file, event) {
     closeAllFileContextMenus();
+    if (typeof window.closeGlobalContextMenu === 'function') window.closeGlobalContextMenu();
 
     const menu = document.createElement('div');
-    menu.className = 'file-context-menu';
+    menu.className = 'nx-context-menu';
     menu.id = 'activeFileContextMenu';
+    menu.setAttribute('role', 'menu');
 
     const filePath = file.path || file.name;
+    const isMainRootFile = (filePath === 'main.tex' || filePath === 'main.typ');
     const isEn = currentLanguage === 'en';
 
-    const btnRename = document.createElement('button');
-    btnRename.className = 'file-context-item';
-    btnRename.innerHTML = sbIcon('edit', 14) + ' <span>' + (isEn ? 'Rename' : 'Renombrar') + '</span>';
-    btnRename.onclick = async (e) => {
-        e.stopPropagation();
-        closeAllFileContextMenus();
-        const newName = await showAppPrompt({
-            title: isEn ? 'Rename File' : 'Renombrar Archivo',
-            message: isEn ? 'New file name:' : 'Nuevo nombre para el archivo:',
-            defaultValue: file.name
-        });
-        if (!newName || !newName.trim() || newName === file.name) return;
-        const cleanName = newName.trim().replace(/\s+/g, '_');
-        try {
-            const res = await fetch('/api/project/file/rename', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    name: currentProject,
-                    old_filename: filePath,
-                    new_filename: cleanName
-                })
-            });
-            const data = await res.json();
-            if (data.success) {
-                const updatedPath = data.new_filename || cleanName;
-                if (currentOpenFile === filePath) currentOpenFile = updatedPath;
-                await loadProjectCode(currentProject, currentOpenFile);
-            } else {
-                showToast(data.error || (isEn ? 'Error renaming file' : 'Error al renombrar archivo'), 'error');
-            }
-        } catch (err) {
-            showToast(isEn ? 'Connection error while renaming' : 'Error de conexión al renombrar', 'error');
-        }
-    };
+    const header = document.createElement('div');
+    header.className = 'nx-ctx-header';
+    header.textContent = file.name;
+    menu.appendChild(header);
 
-    const btnCopyPath = document.createElement('button');
-    btnCopyPath.className = 'file-context-item';
-    btnCopyPath.innerHTML = sbIcon('copy', 14) + ' <span>' + (isEn ? 'Copy Path' : 'Copiar Ruta') + '</span>';
+    const btnRename = createSidebarCtxItem('edit', isEn ? 'Rename' : 'Renombrar', {
+        disabled: isMainRootFile,
+        title: isMainRootFile
+            ? (isEn ? 'Main document file cannot be renamed' : 'El archivo principal no puede renombrarse')
+            : ''
+    });
+    if (!isMainRootFile) {
+        btnRename.onclick = async (e) => {
+            e.stopPropagation();
+            closeAllFileContextMenus();
+            const newName = await showAppPrompt({
+                title: isEn ? 'Rename File' : 'Renombrar Archivo',
+                message: isEn ? 'New file name:' : 'Nuevo nombre para el archivo:',
+                defaultValue: file.name
+            });
+            if (!newName || !newName.trim() || newName === file.name) return;
+            const cleanName = newName.trim().replace(/\s+/g, '_');
+            try {
+                const res = await fetch('/api/project/file/rename', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        name: currentProject,
+                        old_filename: filePath,
+                        new_filename: cleanName
+                    })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    const updatedPath = data.new_filename || (filePath.includes('/')
+                        ? filePath.slice(0, filePath.lastIndexOf('/') + 1) + cleanName
+                        : cleanName);
+                    remapOpenTabsAndCurrentFile(filePath, updatedPath);
+                    await loadProjectCode(currentProject, currentOpenFile);
+                } else {
+                    showToast(data.error || (isEn ? 'Error renaming file' : 'Error al renombrar archivo'), 'error');
+                }
+            } catch (err) {
+                showToast(isEn ? 'Connection error while renaming' : 'Error de conexión al renombrar', 'error');
+            }
+        };
+    }
+
+    const btnCopyPath = createSidebarCtxItem('copy', isEn ? 'Copy Path' : 'Copiar Ruta');
     btnCopyPath.onclick = (e) => {
         e.stopPropagation();
         closeAllFileContextMenus();
-        navigator.clipboard.writeText(filePath);
+        navigator.clipboard?.writeText(filePath).catch(() => {});
         showToast(isEn ? 'Path copied to clipboard!' : '¡Ruta copiada al portapapeles!', 'success');
     };
 
-    const btnDelete = document.createElement('button');
-    btnDelete.className = 'file-context-item text-danger';
-    btnDelete.innerHTML = sbIcon('trash', 14) + ' <span>' + (isEn ? 'Delete' : 'Eliminar') + '</span>';
-    btnDelete.onclick = async (e) => {
+    const btnOpenExplorer = createSidebarCtxItem('folderOpen', isEn ? 'Open in Explorer' : 'Abrir en explorador');
+    btnOpenExplorer.onclick = (e) => {
         e.stopPropagation();
         closeAllFileContextMenus();
-        const ok = await showAppConfirm({
-            title: isEn ? 'Delete File' : 'Eliminar Archivo',
-            message: isEn ? `Are you sure you want to delete "${file.name}"?` : `¿Estás seguro de que deseas eliminar "${file.name}"?`,
-            confirmText: isEn ? 'Delete' : 'Eliminar',
-            cancelText: isEn ? 'Cancel' : 'Cancelar'
-        });
-        if (!ok) return;
-        try {
-            const res = await fetch('/api/project/file/delete', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    name: currentProject,
-                    filename: filePath
-                })
-            });
-            const data = await res.json();
-            if (data.success) {
-                if (currentOpenFile === filePath) currentOpenFile = (typeof isTypstProject === 'function' && isTypstProject()) ? 'main.typ' : 'main.tex';
-                await loadProjectCode(currentProject, currentOpenFile);
-            } else {
-                showToast(data.error || (isEn ? 'Error deleting file' : 'Error al eliminar archivo'), 'error');
-            }
-        } catch (err) {
-            showToast(isEn ? 'Connection error while deleting' : 'Error de conexión al eliminar', 'error');
-        }
+        openProjectFolderInExplorer(filePath);
     };
 
-    menu.appendChild(btnRename);
-    menu.appendChild(btnCopyPath);
-    menu.appendChild(btnDelete);
-    document.body.appendChild(menu);
-
-    const btnRect = event.target.getBoundingClientRect();
-    menu.style.top = `${btnRect.bottom + 4}px`;
-    menu.style.left = `${Math.max(10, btnRect.right - 140)}px`;
-
-    const closeHandler = (e) => {
-        if (!menu.contains(e.target)) {
+    const btnDelete = createSidebarCtxItem('trash', isEn ? 'Delete' : 'Eliminar', {
+        danger: true,
+        disabled: isMainRootFile,
+        title: isMainRootFile
+            ? (isEn ? 'Main document file cannot be deleted' : 'El archivo principal no puede eliminarse')
+            : ''
+    });
+    if (!isMainRootFile) {
+        btnDelete.onclick = async (e) => {
+            e.stopPropagation();
             closeAllFileContextMenus();
-            document.removeEventListener('click', closeHandler);
-        }
-    };
-    setTimeout(() => document.addEventListener('click', closeHandler), 10);
+            const ok = await showAppConfirm({
+                title: isEn ? 'Delete File' : 'Eliminar Archivo',
+                message: isEn ? `Are you sure you want to delete "${file.name}"?` : `¿Estás seguro de que deseas eliminar "${file.name}"?`,
+                confirmText: isEn ? 'Delete' : 'Eliminar',
+                cancelText: isEn ? 'Cancel' : 'Cancelar'
+            });
+            if (!ok) return;
+            try {
+                const res = await fetch('/api/project/file/delete', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        name: currentProject,
+                        filename: filePath
+                    })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    remapOpenTabsAndCurrentFile(filePath, null);
+                    await loadProjectCode(currentProject, currentOpenFile);
+                } else {
+                    showToast(data.error || (isEn ? 'Error deleting file' : 'Error al eliminar archivo'), 'error');
+                }
+            } catch (err) {
+                showToast(isEn ? 'Connection error while deleting' : 'Error de conexión al eliminar', 'error');
+            }
+        };
+    }
+
+    menu.appendChild(btnCopyPath);
+    menu.appendChild(btnOpenExplorer);
+    menu.appendChild(createSidebarCtxDivider());
+    menu.appendChild(btnRename);
+    menu.appendChild(btnDelete);
+
+    positionSidebarContextMenu(menu, event);
 }
 
 function showImagePreviewModal(filename) {
@@ -941,6 +1152,29 @@ function getOutlineBasename(p) {
     return parts[parts.length - 1] || norm;
 }
 
+function stripLatexInlineNonCode(line) {
+    if (!line) return '';
+    // Strip unescaped % comments first
+    let s = line.replace(/(^|[^\\])%.*$/, '$1');
+    // Strip \verb<delim>...<delim> and \verb*<delim>...<delim>
+    s = s.replace(/\\verb\*?([^a-zA-Z\s]).*?\1/g, '');
+    // Strip \texttt{...} handling nested braces
+    let idx;
+    let guard = 0;
+    while ((idx = s.indexOf('\\texttt{')) !== -1 && guard++ < 50) {
+        let depth = 1;
+        let p = idx + 8;
+        while (p < s.length && depth > 0) {
+            if (s[p] === '\\' && p + 1 < s.length) { p += 2; continue; }
+            if (s[p] === '{') depth++;
+            else if (s[p] === '}') depth--;
+            p++;
+        }
+        s = s.slice(0, idx) + s.slice(p);
+    }
+    return s;
+}
+
 function parseLocalOutline(code, isTypst, activeFile) {
     const headings = [];
     if (!code || !code.trim()) return headings;
@@ -948,6 +1182,7 @@ function parseLocalOutline(code, isTypst, activeFile) {
     const lines = code.split('\n');
     const latexHeadingRegex = /\\(part|chapter|section|subsection|subsubsection)\*?\s*\{([^}]+)\}/;
     const typstHeadingRegex = /^(=+)\s+(.+)$/;
+    const LATEX_SKIP_ENV_SET = new Set(['verbatim', 'verbatim*', 'lstlisting', 'minted', 'comment']);
 
     let chapCount = 0;
     let secCount = 0;
@@ -957,6 +1192,7 @@ function parseLocalOutline(code, isTypst, activeFile) {
     let inTypstFence = false;
     let typstFenceChar = '';
     let typstFenceLen = 0;
+    let activeLatexSkipEnv = null;
 
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
@@ -1030,10 +1266,63 @@ function parseLocalOutline(code, isTypst, activeFile) {
             continue;
         }
 
-        // LaTeX: skip commented lines (allow escaped \%)
+        // LaTeX: skip commented lines & verbatim/lstlisting/minted/comment environments
         if (trimmed.startsWith('%')) continue;
-        const uncommented = line.replace(/(^|[^\\])%.*$/, '$1');
-        const match = latexHeadingRegex.exec(uncommented);
+        const uncommentedRaw = line.replace(/(^|[^\\])%.*$/, '$1');
+
+        if (activeLatexSkipEnv) {
+            const endRe = new RegExp(`\\\\end\\{${activeLatexSkipEnv.replace('*', '\\*')}\\}`);
+            const endMatch = endRe.exec(uncommentedRaw);
+            if (!endMatch) continue;
+            activeLatexSkipEnv = null;
+            const afterEnd = uncommentedRaw.slice(endMatch.index + endMatch[0].length);
+            const cleanedAfter = stripLatexInlineNonCode(afterEnd);
+            const matchAfter = latexHeadingRegex.exec(cleanedAfter);
+            if (!matchAfter) continue;
+            // fall through using cleanedAfter
+            const type = matchAfter[1];
+            const title = matchAfter[2].trim();
+            const isStarred = matchAfter[0].includes('*');
+            let num = '';
+            if (!isStarred) {
+                if (type === 'chapter') {
+                    chapCount++; secCount = 0; subsecCount = 0; subsubsecCount = 0;
+                    num = `${chapCount}. `;
+                } else if (type === 'section') {
+                    secCount++; subsecCount = 0; subsubsecCount = 0;
+                    num = chapCount > 0 ? `${chapCount}.${secCount}. ` : `${secCount}. `;
+                } else if (type === 'subsection') {
+                    subsecCount++; subsubsecCount = 0;
+                    num = chapCount > 0 ? `${chapCount}.${secCount}.${subsecCount}. ` : `${secCount}.${subsecCount}. `;
+                } else if (type === 'subsubsection') {
+                    subsubsecCount++;
+                    num = chapCount > 0 ? `${chapCount}.${secCount}.${subsecCount}.${subsubsecCount}. ` : `${secCount}.${subsecCount}.${subsubsecCount}. `;
+                }
+            }
+            headings.push({ type, title, num, line: i + 1, file: activeFile });
+            continue;
+        }
+
+        // Check for start of skipped verbatim-like environment (ignore headings inside it)
+        const beginSkipRe = /\\begin\{(verbatim\*?|lstlisting|minted|comment)\}/g;
+        let scanLine = uncommentedRaw;
+        let skipMatch = beginSkipRe.exec(scanLine);
+        if (skipMatch) {
+            const envName = skipMatch[1];
+            const beforeBegin = scanLine.slice(0, skipMatch.index);
+            const rest = scanLine.slice(skipMatch.index + skipMatch[0].length);
+            const endRe = new RegExp(`\\\\end\\{${envName.replace('*', '\\*')}\\}`);
+            const endMatch = endRe.exec(rest);
+            if (endMatch) {
+                scanLine = beforeBegin + rest.slice(endMatch.index + endMatch[0].length);
+            } else {
+                activeLatexSkipEnv = LATEX_SKIP_ENV_SET.has(envName) ? envName : null;
+                scanLine = beforeBegin;
+            }
+        }
+
+        const sanitized = stripLatexInlineNonCode(scanLine);
+        const match = latexHeadingRegex.exec(sanitized);
         if (match) {
             const type = match[1];
             const title = match[2].trim();
@@ -1147,14 +1436,20 @@ function renderOutlineItems(headings, emptyHint, activeFileNorm) {
         const arrow = (h.type === 'section' || h.type === 'chapter')
             ? `<span class="outline-arrow">${sbIcon('chevronDown', 11)}</span>`
             : '<span class="outline-arrow"></span>';
+        const formatOutlineFileBadge = (p) => {
+            const base = getOutlineBasename(p);
+            const stem = base.replace(/\.(tex|typ|bib)$/i, '');
+            const compact = stem.length > 10 ? stem.slice(0, 9) + '…' : stem;
+            return compact || base;
+        };
         const fileBadge = isOtherFile
-            ? `<span class="outline-file-badge" title="${escapeHtml(itemFileNorm)}">${escapeHtml(getOutlineBasename(itemFileNorm))}</span>`
+            ? `<span class="outline-file-badge" style="flex-shrink:0;max-width:68px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;padding:1px 5px;margin-left:auto;opacity:0.78;" title="${escapeHtml(itemFileNorm)}">${escapeHtml(formatOutlineFileBadge(itemFileNorm))}</span>`
             : '';
 
         item.innerHTML = `
             ${arrow}
-            ${h.num ? `<span class="outline-num">${escapeHtml(h.num)}</span>` : ''}
-            <span class="outline-text">${escapeHtml(h.title)}</span>
+            ${h.num ? `<span class="outline-num" style="flex-shrink:0;">${escapeHtml(h.num)}</span>` : ''}
+            <span class="outline-text" style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(h.title)}</span>
             ${fileBadge}
         `;
 

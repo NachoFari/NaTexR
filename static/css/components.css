@@ -1118,7 +1118,7 @@ button {
 
 .engine-pill[data-engine="latex"] .engine-pill-badge {
     background: color-mix(in srgb, var(--fox-orange) 18%, transparent);
-    color: var(--fox-orange);
+    color: var(--accent-text, var(--fox-orange));
 }
 
 .engine-pill[data-engine="typst"] .engine-pill-badge {
@@ -1163,7 +1163,7 @@ button {
 
 .engine-badge.engine-latex {
     background: color-mix(in srgb, var(--fox-orange) 15%, transparent);
-    color: var(--fox-orange);
+    color: var(--accent-text, var(--fox-orange));
     border: 1px solid color-mix(in srgb, var(--fox-orange) 35%, transparent);
 }
 
@@ -1796,8 +1796,22 @@ button {
 
 .tag-filter-pill.active {
     background: color-mix(in srgb, var(--fox-orange) 18%, transparent);
-    color: var(--fox-orange);
+    color: var(--accent-text, var(--fox-orange));
     border-color: color-mix(in srgb, var(--fox-orange) 55%, transparent);
+}
+
+.tag-filter-pill.dash-tag-toggle-btn {
+    background: transparent;
+    border-style: dashed;
+    color: var(--accent-text, var(--fox-orange));
+    border-color: color-mix(in srgb, var(--fox-orange) 45%, var(--border-color));
+}
+
+.tag-filter-pill.dash-tag-toggle-btn:hover {
+    background: color-mix(in srgb, var(--fox-orange) 12%, transparent);
+    border-style: solid;
+    border-color: var(--fox-orange);
+    color: var(--accent-text, var(--fox-orange));
 }
 
 .tag-filter-count {
@@ -1830,8 +1844,6 @@ button {
 }
 
 .dash-preview-panel {
-    position: sticky;
-    top: 0;
     background: color-mix(in srgb, var(--bg-surface) 95%, transparent);
     border: 1px solid var(--border-color);
     border-radius: 12px;
@@ -1840,7 +1852,6 @@ button {
     flex-direction: column;
     gap: 10px;
     min-height: 460px;
-    max-height: calc(100vh - var(--header-height, 54px) - 210px);
     box-shadow: 0 6px 24px color-mix(in srgb, var(--bg-dark) 42%, transparent);
 }
 
@@ -1896,6 +1907,95 @@ button {
     border-radius: 4px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
     background: #ffffff;
+    flex-shrink: 0;
+}
+
+.dash-prev-canvas.is-zoomed {
+    max-width: none;
+    max-height: none;
+}
+
+/* Home PDF mini-pager (multi-page & zoom controls) */
+.dash-prev-pager {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+    border: 1px solid var(--border-subtle);
+    font-size: 11px;
+    color: var(--text-muted);
+    user-select: none;
+    flex-shrink: 0;
+}
+
+.dash-prev-pager.hidden {
+    display: none;
+}
+
+.dash-prev-pager-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 22px;
+    padding: 0;
+    border-radius: 5px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-surface);
+    color: var(--text-main);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.dash-prev-pager-btn:hover:not(:disabled) {
+    border-color: var(--fox-orange);
+    color: var(--accent-text, var(--fox-orange));
+    background: color-mix(in srgb, var(--fox-orange) 12%, var(--bg-surface));
+}
+
+.dash-prev-pager-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.dash-prev-page-label {
+    font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-main);
+    min-width: 46px;
+    text-align: center;
+}
+
+.dash-prev-pager-sep {
+    width: 1px;
+    height: 14px;
+    background: var(--border-color);
+    margin: 0 2px;
+}
+
+.dash-prev-zoom-label {
+    font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+    background: transparent;
+    border: none;
+    padding: 2px 4px;
+    border-radius: 4px;
+    min-width: 38px;
+    cursor: pointer;
+}
+
+.dash-prev-zoom-label:hover {
+    color: var(--accent-text, var(--fox-orange));
+    background: color-mix(in srgb, var(--fox-orange) 10%, transparent);
 }
 
 .dash-prev-code-fallback {
@@ -1959,13 +2059,25 @@ button {
     justify-content: center;
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 1280px) {
     .dash-split-layout {
         grid-template-columns: 1fr;
     }
-    .dash-preview-panel {
-        position: static;
-        max-height: none;
+}
+
+@media (max-width: 1320px) {
+    .projects-table th.col-compiler,
+    .projects-table td.col-compiler {
+        display: none;
+    }
+    .project-tags-cell {
+        max-width: 190px;
+    }
+}
+
+@media (min-width: 1440px) {
+    .project-tags-cell {
+        max-width: 330px;
     }
 }
 
@@ -2008,7 +2120,7 @@ button {
 }
 
 .projects-table th.col-sortable.is-sorted {
-    color: var(--fox-orange);
+    color: var(--accent-text, var(--fox-orange));
 }
 
 .projects-table th.col-actions,
@@ -2090,7 +2202,7 @@ button {
     padding: 1px 6px;
     border-radius: 999px;
     background: color-mix(in srgb, var(--fox-orange) 16%, transparent);
-    color: var(--fox-orange);
+    color: var(--accent-text, var(--fox-orange));
     text-transform: uppercase;
     letter-spacing: 0.35px;
     flex-shrink: 0;
@@ -2235,6 +2347,11 @@ button {
     border-color: color-mix(in srgb, var(--fox-orange) 50%, var(--border-color));
 }
 
+.projects-table tbody tr.project-row:focus-visible {
+    outline: 2px solid var(--fox-orange);
+    outline-offset: -2px;
+}
+
 .projects-table-empty {
     text-align: center;
     padding: 40px 20px;
@@ -2244,6 +2361,10 @@ button {
     flex-direction: column;
     align-items: center;
     gap: 10px;
+}
+
+.dash-empty-new-proj-btn {
+    margin-top: 4px;
 }
 
 .projects-table-empty-hint {
@@ -2584,9 +2705,30 @@ button {
     transition: background 0.1s ease, color 0.1s ease;
 }
 
-.nx-ctx-item:hover {
+.nx-ctx-item:hover,
+.nx-ctx-item:focus-visible {
     background: color-mix(in srgb, var(--fox-orange) 16%, transparent);
     color: var(--text-main);
+    outline: none;
+}
+
+.nx-ctx-kbd {
+    margin-left: auto;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+    background: color-mix(in srgb, var(--text-main) 7%, transparent);
+    border: 1px solid var(--border-subtle);
+    line-height: 1.3;
+    flex-shrink: 0;
+}
+
+.nx-ctx-item.is-danger .nx-ctx-kbd {
+    color: var(--error, #EF4444);
+    border-color: color-mix(in srgb, var(--error, #EF4444) 28%, transparent);
 }
 
 .nx-ctx-item.is-danger {
@@ -2611,6 +2753,213 @@ button {
     background: var(--bg-surface);
     border-color: var(--border-color);
     box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16);
+}
+
+/* Home Dashboard Virtual Folders & Subfolders */
+.dash-folder-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: color-mix(in srgb, var(--bg-elevated) 45%, transparent);
+    flex-wrap: wrap;
+}
+
+.dash-breadcrumbs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.dash-crumb-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.14s ease;
+}
+
+.dash-crumb-btn:hover {
+    color: var(--text-main);
+    background: color-mix(in srgb, var(--fox-orange) 12%, transparent);
+}
+
+.dash-crumb-btn.is-current {
+    color: var(--text-main);
+    background: var(--bg-elevated);
+    border-color: var(--border-color);
+}
+
+.dash-crumb-btn.is-drop-target {
+    border-color: var(--fox-orange);
+    background: color-mix(in srgb, var(--fox-orange) 22%, transparent);
+    color: var(--fox-orange);
+}
+
+.dash-crumb-sep {
+    display: inline-flex;
+    color: var(--text-muted);
+    opacity: 0.65;
+}
+
+.dash-crumb-search-note {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    margin-left: 6px;
+}
+
+.dash-btn-new-folder {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 7px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-elevated);
+    color: var(--text-main);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.14s ease;
+}
+
+.dash-btn-new-folder:hover {
+    border-color: var(--fox-orange);
+    color: var(--fox-orange);
+    background: color-mix(in srgb, var(--fox-orange) 12%, var(--bg-elevated));
+}
+
+.projects-table tbody tr.dash-folder-row {
+    cursor: pointer;
+    transition: background 0.12s ease;
+}
+
+.projects-table tbody tr.dash-folder-row:hover {
+    background: color-mix(in srgb, var(--fox-orange) 9%, var(--bg-elevated));
+}
+
+.projects-table tbody tr.dash-folder-row.is-drop-target {
+    background: color-mix(in srgb, var(--fox-orange) 22%, var(--bg-elevated)) !important;
+    outline: 1.5px dashed var(--fox-orange);
+    outline-offset: -2px;
+}
+
+.dash-folder-name-cell {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.dash-folder-icon {
+    color: var(--fox-orange);
+    flex-shrink: 0;
+}
+
+.dash-folder-label {
+    font-weight: 700;
+    color: var(--text-main);
+}
+
+.dash-folder-meta {
+    font-size: 11.5px;
+    color: var(--text-muted);
+}
+
+.proj-folder-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+    margin-left: 6px;
+}
+
+.projects-table tbody tr.project-row.is-dragging {
+    opacity: 0.45;
+}
+
+.dash-move-folder-card {
+    max-width: 440px;
+    width: 92vw;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.dash-move-folder-sub {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: -6px;
+}
+
+.dash-move-folder-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.dash-move-folder-opt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-elevated);
+    color: var(--text-main);
+    font-size: 12.5px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+
+.dash-move-folder-opt:hover {
+    border-color: var(--fox-orange);
+    background: color-mix(in srgb, var(--fox-orange) 12%, var(--bg-elevated));
+}
+
+.dash-move-folder-opt.is-current {
+    border-color: var(--fox-orange);
+    color: var(--fox-orange);
+}
+
+.dash-move-current-badge {
+    margin-left: auto;
+    font-size: 10.5px;
+    font-weight: 700;
+    opacity: 0.85;
+}
+
+.dash-move-folder-create {
+    display: flex;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.dash-move-folder-create .dialog-modal-input {
+    flex: 1;
 }
 
 

@@ -2,14 +2,85 @@
 //! and voice-to-document dictation processing.
 
 use std::fs;
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use natex_core::{
     resolve_safe_project_path, AppConfig, EngineKind, LatexCompiler, ProjectMeta, RuntimeState,
 };
+use natex_latex::{compile_latex_full, LatexCompileOptions};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Value};
+
+const MAX_AUDIO_BASE64_BYTES: usize = 20 * 1024 * 1024;
+const ALLOWED_AUDIO_MIMES: &[&str] = &[
+    "audio/webm",
+    "audio/wav",
+    "audio/mp3",
+    "audio/mpeg",
+    "audio/ogg",
+    "audio/mp4",
+    "audio/m4a",
+    "audio/aac",
+    "audio/flac",
+];
+
+fn valid_model_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[a-zA-Z0-9._-]{1,100}$").expect("valid model regex"))
+}
+
+fn clean_title_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"[^a-zA-Z0-9_\-áéíóúÁÉÍÓÚñÑ ]").expect("valid title regex"))
+}
+
+fn is_valid_model_name(model: &str) -> bool {
+    valid_model_re().is_match(model)
+}
+
+fn is_disallowed_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified(),
+        std::net::IpAddr::V6(v6) => {
+            v6.is_unspecified()
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_link_local() || v4.is_unspecified())
+        }
+    }
+}
+
+fn validate_custom_api_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok("http://localhost:11434/v1/chat/completions".to_string());
+    }
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|e| format!("URL personalizada inválida: {e}"))?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err("La URL personalizada debe usar http:// o https://.".into());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("La URL personalizada no debe incluir credenciales.".into());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "La URL personalizada debe incluir un host válido.".to_string())?;
+    let host_lower = host.to_ascii_lowercase();
+    if host_lower == "metadata.google.internal" || host_lower == "169.254.169.254" {
+        return Err("Host de metadatos no permitido en URL personalizada.".into());
+    }
+    let bare_host = host_lower.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare_host.parse::<std::net::IpAddr>() {
+        if is_disallowed_ip(ip) {
+            return Err("Dirección IP no permitida en URL personalizada.".into());
+        }
+    }
+    Ok(parsed.to_string())
+}
 
 const DEFAULT_SYSTEM_PROMPT: &str = "Eres el asistente inteligente de NaTex Studio, un editor y compilador de LaTeX y Typst moderno y veloz. Responde de manera concisa, clara, directa y profesional. Cuando sea pertinente, incluye fragmentos de código listos para copiar y compilar.";
 
@@ -39,6 +110,9 @@ pub async fn call_ai_service(
 ) -> Result<String, String> {
     let provider = cfg.ai_provider.trim().to_lowercase();
     let custom_model = cfg.ai_model.trim();
+    if !custom_model.is_empty() && !is_valid_model_name(custom_model) {
+        return Err("Nombre de modelo inválido. Solo se permiten letras, números, '.', '_' y '-' (máx. 100 caracteres).".into());
+    }
     let sys_prompt = system_prompt
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -96,12 +170,7 @@ pub async fn call_ai_service(
             .await
         }
         "custom" => {
-            let url = cfg.custom_api_url.trim();
-            let endpoint = if url.is_empty() {
-                "http://localhost:11434/v1/chat/completions"
-            } else {
-                url
-            };
+            let endpoint = validate_custom_api_url(&cfg.custom_api_url)?;
             let api_key = cfg.custom_api_key.trim();
             let model = if custom_model.is_empty() {
                 "llama3.2"
@@ -111,7 +180,7 @@ pub async fn call_ai_service(
             call_openai_compatible(
                 client,
                 "API Personalizada",
-                endpoint,
+                &endpoint,
                 if api_key.is_empty() {
                     None
                 } else {
@@ -150,7 +219,7 @@ async fn call_gemini(
     let mut last_error: Option<String> = None;
     for model in models {
         let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         );
         let payload = json!({
             "contents": [{
@@ -162,6 +231,7 @@ async fn call_gemini(
 
         match client
             .post(&url)
+            .header("x-goog-api-key", api_key)
             .json(&payload)
             .timeout(Duration::from_secs(40))
             .send()
@@ -324,26 +394,34 @@ pub async fn process_voice_dictation(
     if audio_base64.trim().is_empty() {
         return Err("No se recibió ningún audio grabado.".into());
     }
+    if audio_base64.len() > MAX_AUDIO_BASE64_BYTES {
+        return Err("El audio grabado excede el tamaño máximo permitido (20 MB).".into());
+    }
 
     let trimmed_provided = provided_key.trim();
-    let api_key = {
+    let api_key = if is_guest {
+        if trimmed_provided.is_empty() {
+            return Err(
+                "Falta la clave gratuita de Google Gemini. Por favor ingrésala para continuar."
+                    .into(),
+            );
+        }
+        trimmed_provided.to_string()
+    } else {
         let mut cfg = state
             .config
             .write()
             .map_err(|_| "Error interno al leer configuración.".to_string())?;
-        let effective = if !trimmed_provided.is_empty() {
-            if !is_guest && trimmed_provided != cfg.gemini_api_key {
+        if !trimmed_provided.is_empty() {
+            if trimmed_provided != cfg.gemini_api_key {
                 cfg.gemini_api_key = trimmed_provided.to_string();
                 drop(cfg);
                 let _ = state.persist_config();
-                trimmed_provided.to_string()
-            } else {
-                trimmed_provided.to_string()
             }
+            trimmed_provided.to_string()
         } else {
             cfg.gemini_api_key.clone()
-        };
-        effective
+        }
     };
 
     if api_key.trim().is_empty() {
@@ -353,21 +431,24 @@ pub async fn process_voice_dictation(
     }
 
     let target_engine = engine.unwrap_or(EngineKind::Latex);
-    let proj_name = build_voice_project_name(title);
+    let base_proj_name = build_voice_project_name(title);
     let prompt_text = voice_prompt_for_engine(target_engine);
     let clean_mime = mime_type
         .split(';')
         .next()
-        .map(str::trim)
+        .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty())
-        .unwrap_or("audio/webm");
+        .unwrap_or_else(|| "audio/webm".to_string());
+    if !ALLOWED_AUDIO_MIMES.contains(&clean_mime.as_str()) {
+        return Err(format!("Tipo MIME de audio no permitido: '{clean_mime}'."));
+    }
 
     let mut generated_code: Option<String> = None;
     let mut last_err: Option<String> = None;
 
     for model in GEMINI_FALLBACK_MODELS {
         let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         );
         let payload = json!({
             "contents": [{
@@ -387,6 +468,7 @@ pub async fn process_voice_dictation(
 
         match client
             .post(&url)
+            .header("x-goog-api-key", &api_key)
             .json(&payload)
             .timeout(Duration::from_secs(150))
             .send()
@@ -427,8 +509,22 @@ pub async fn process_voice_dictation(
         last_err.unwrap_or_else(|| "Gemini no devolvió texto.".to_string())
     })?;
 
-    let (proj_dir, _) = resolve_safe_project_path(&state.paths.projects_dir, &proj_name, None)
-        .map_err(|e| e.to_string())?;
+    let (proj_name, proj_dir) = {
+        let mut candidate = base_proj_name.clone();
+        let mut counter = 1usize;
+        loop {
+            let (dir, _) = resolve_safe_project_path(&state.paths.projects_dir, &candidate, None)
+                .map_err(|e| e.to_string())?;
+            if !dir.exists() {
+                break (candidate, dir);
+            }
+            candidate = format!("{base_proj_name}_{counter}");
+            counter += 1;
+            if counter > 10_000 {
+                return Err("No se pudo asignar un nombre único para el proyecto de voz.".into());
+            }
+        }
+    };
     fs::create_dir_all(&proj_dir).map_err(|e| format!("No se pudo crear el proyecto: {e}"))?;
 
     let meta = ProjectMeta {
@@ -437,6 +533,7 @@ pub async fn process_voice_dictation(
         tags: Vec::new(),
         auto_resolved_engine: None,
         auto_probe_count: 0,
+        folder: String::new(),
     };
     meta.save(&proj_dir)
         .map_err(|e| format!("No se pudo guardar .natex.json: {e}"))?;
@@ -455,7 +552,13 @@ pub async fn process_voice_dictation(
             let dir = proj_dir.clone();
             let src = code.clone();
             tokio::task::spawn_blocking(move || {
-                natex_latex::compile_latex(&paths, &dir, "main.tex", &src, LatexCompiler::Auto)
+                let opts = LatexCompileOptions {
+                    allow_shell_escape: false,
+                    auto_install_packages: false,
+                    auto_bibtex_multipass: true,
+                };
+                compile_latex_full(&paths, &dir, "main.tex", &src, LatexCompiler::Auto, opts, None, true)
+                    .result
                     .success
             })
             .await
@@ -489,11 +592,13 @@ pub async fn process_voice_dictation(
 fn build_voice_project_name(title: &str) -> String {
     let trimmed = title.trim();
     if !trimmed.is_empty() {
-        let re = Regex::new(r"[^a-zA-Z0-9_\-áéíóúÁÉÍÓÚñÑ ]").expect("valid regex");
-        let clean = re
+        let mut clean = clean_title_re()
             .replace_all(trimmed, "")
             .trim()
             .replace(' ', "_");
+        if clean.chars().count() > 80 {
+            clean = clean.chars().take(80).collect();
+        }
         if !clean.is_empty() {
             return if clean.starts_with("Clase_") {
                 clean

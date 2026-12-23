@@ -10,6 +10,43 @@ let findCurrentIdx = -1;
 let findCaseSensitive = false;
 let isWordWrapEnabled = (localStorage.getItem('natex_word_wrap') !== 'false');
 
+function editorInsertTextUndoSafe(editor, start, end, replacement, selStart, selEnd) {
+    if (!editor) return false;
+    if (typeof window.natexInsertTextUndoSafe === 'function') {
+        return window.natexInsertTextUndoSafe(editor, start, end, replacement, selStart, selEnd);
+    }
+    const safeStart = typeof start === 'number' ? start : (editor.selectionStart || 0);
+    const safeEnd = typeof end === 'number' ? end : safeStart;
+    const text = replacement === undefined || replacement === null ? '' : String(replacement);
+    const targetSelStart = typeof selStart === 'number' ? selStart : safeStart + text.length;
+    const targetSelEnd = typeof selEnd === 'number' ? selEnd : targetSelStart;
+    let inserted = false;
+    try {
+        if (document.activeElement !== editor && typeof editor.focus === 'function') {
+            editor.focus({ preventScroll: true });
+        }
+    } catch (_) {
+        try { editor.focus(); } catch (__) {}
+    }
+    try {
+        editor.setSelectionRange(safeStart, safeEnd);
+        inserted = document.execCommand('insertText', false, text);
+    } catch (_) {
+        inserted = false;
+    }
+    if (!inserted) {
+        const val = editor.value || '';
+        editor.value = val.substring(0, safeStart) + text + val.substring(safeEnd);
+    }
+    try {
+        editor.setSelectionRange(targetSelStart, targetSelEnd);
+    } catch (_) {
+        editor.selectionStart = targetSelStart;
+        editor.selectionEnd = targetSelEnd;
+    }
+    return inserted;
+}
+
 function setWordWrap(enabled, saveToStorage = true) {
     isWordWrapEnabled = !!enabled;
     if (saveToStorage) {
@@ -340,9 +377,8 @@ function initEditor() {
                         const innerIndent = indent + '    ';
                         const extraItem = (envName === 'itemize' || envName === 'enumerate') ? '\\item ' : '';
                         const insertion = `\n${innerIndent}${extraItem}\n${indent}${endTag}`;
-                        codeEditor.value = before + insertion + after;
                         const newCursor = pos + 1 + innerIndent.length + extraItem.length;
-                        codeEditor.selectionStart = codeEditor.selectionEnd = newCursor;
+                        editorInsertTextUndoSafe(codeEditor, pos, pos, insertion, newCursor, newCursor);
                         updateLineNumbers();
                         triggerAutoSave();
                         hideAutocompletePopup();
@@ -363,8 +399,7 @@ function initEditor() {
             e.preventDefault();
             const start = codeEditor.selectionStart;
             const end = codeEditor.selectionEnd;
-            codeEditor.value = codeEditor.value.substring(0, start) + '    ' + codeEditor.value.substring(end);
-            codeEditor.selectionStart = codeEditor.selectionEnd = start + 4;
+            editorInsertTextUndoSafe(codeEditor, start, end, '    ', start + 4, start + 4);
             updateLineNumbers();
             triggerAutoSave();
             return;
@@ -401,9 +436,7 @@ function initEditor() {
                 return prefix + ' ' + l;
             }).join('\n');
 
-            codeEditor.value = val.substring(0, lineStart) + toggled + val.substring(lineEnd);
-            codeEditor.selectionStart = lineStart;
-            codeEditor.selectionEnd = lineStart + toggled.length;
+            editorInsertTextUndoSafe(codeEditor, lineStart, lineEnd, toggled, lineStart, lineStart + toggled.length);
             updateLineNumbers();
             triggerAutoSave();
             triggerLivePreviewCompile();
@@ -417,9 +450,7 @@ function initEditor() {
             if (start !== end) {
                 e.preventDefault();
                 const selected = codeEditor.value.substring(start, end);
-                codeEditor.value = codeEditor.value.substring(0, start) + '{' + selected + '}' + codeEditor.value.substring(end);
-                codeEditor.selectionStart = start + 1;
-                codeEditor.selectionEnd = end + 1;
+                editorInsertTextUndoSafe(codeEditor, start, end, '{' + selected + '}', start + 1, end + 1);
                 updateLineNumbers();
                 triggerAutoSave();
             }
@@ -437,17 +468,28 @@ function initEditor() {
         }
     });
 
-    // Atajos globales para compilar (Ctrl+S, F5) y Buscar/Reemplazar (Ctrl+F, Ctrl+H)
+    // Atajos globales para compilar (respetando rebind en custom_keybindings), F5 y Buscar/Reemplazar (Ctrl+F, Ctrl+H)
     window.addEventListener('keydown', (e) => {
         if (window.__natexRecordingShortcut) return;
 
-        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 's' || e.key === 'S' || e.code === 'KeyS' || e.keyCode === 83)) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (typeof compileDocument === 'function') {
-                compileDocument();
+        const getBound = (id, def) => {
+            if (typeof window.natexGetActiveKeybinding === 'function') {
+                return window.natexGetActiveKeybinding(id) || def;
             }
-            return false;
+            const custom = window.natexFeaturePrefs && window.natexFeaturePrefs.custom_keybindings;
+            return (custom && typeof custom[id] === 'string' && custom[id].trim()) ? custom[id].trim() : def;
+        };
+
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 's' || e.key === 'S' || e.code === 'KeyS' || e.keyCode === 83)) {
+            if (getBound('compile', 'Ctrl+S').toUpperCase() === 'CTRL+S') {
+                e.preventDefault();
+                e.stopPropagation();
+                if (typeof compileDocument === 'function') {
+                    compileDocument();
+                }
+                return false;
+            }
+            return;
         }
 
         if (e.key === 'F5' || e.code === 'F5' || e.keyCode === 116) {
@@ -463,7 +505,7 @@ function initEditor() {
 
         // Ctrl+F -> Abrir barra de búsqueda del editor (NO capturar Ctrl+Shift+F -> búsqueda global)
         if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F' || e.code === 'KeyF')) {
-            if (!document.body.classList.contains('view-home')) {
+            if (!document.body.classList.contains('view-home') && getBound('find', 'Ctrl+F').toUpperCase() === 'CTRL+F') {
                 e.preventDefault();
                 e.stopPropagation();
                 openFindReplaceBar(false);
@@ -473,7 +515,7 @@ function initEditor() {
 
         // Ctrl+H -> Abrir barra de búsqueda y reemplazo del editor
         if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'h' || e.key === 'H' || e.code === 'KeyH')) {
-            if (!document.body.classList.contains('view-home')) {
+            if (!document.body.classList.contains('view-home') && getBound('replace', 'Ctrl+H').toUpperCase() === 'CTRL+H') {
                 e.preventDefault();
                 e.stopPropagation();
                 openFindReplaceBar(true);
@@ -483,7 +525,7 @@ function initEditor() {
 
         // Alt+Z -> Conmutar Word Wrap (si estamos en vista editor)
         if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && (e.key === 'z' || e.key === 'Z')) {
-            if (!document.body.classList.contains('view-home')) {
+            if (!document.body.classList.contains('view-home') && getBound('toggle_wrap', 'Alt+Z').toUpperCase() === 'ALT+Z') {
                 e.preventDefault();
                 e.stopPropagation();
                 setWordWrap(!isWordWrapEnabled, true);
@@ -624,6 +666,9 @@ function openFindReplaceBar(showReplace = false) {
 function closeFindReplaceBar() {
     const bar = document.getElementById('editorFindBar');
     if (bar) bar.classList.add('hidden');
+    if (typeof window.setEditorFindHighlights === 'function') {
+        window.setEditorFindHighlights('', false);
+    }
     codeEditor.focus();
 }
 
@@ -637,7 +682,14 @@ function runFindMatches(selectFirst = false) {
     if (!query) {
         findCurrentIdx = -1;
         countSpan.textContent = '0/0';
+        if (typeof window.setEditorFindHighlights === 'function') {
+            window.setEditorFindHighlights('', false);
+        }
         return;
+    }
+
+    if (typeof window.setEditorFindHighlights === 'function') {
+        window.setEditorFindHighlights(query, findCaseSensitive);
     }
 
     const text = codeEditor.value;
@@ -716,12 +768,10 @@ function replaceCurrentMatch() {
 
     const match = findMatches[findCurrentIdx];
     const repText = replaceInput.value;
-    codeEditor.value = codeEditor.value.substring(0, match.start) + repText + codeEditor.value.substring(match.end);
+    const newCursor = match.start + repText.length;
+    editorInsertTextUndoSafe(codeEditor, match.start, match.end, repText, newCursor, newCursor);
     updateLineNumbers();
     triggerAutoSave();
-
-    const newCursor = match.start + repText.length;
-    codeEditor.setSelectionRange(newCursor, newCursor);
     runFindMatches(true);
 }
 
@@ -755,10 +805,108 @@ function replaceAllMatches() {
 // =========================================================================
 // PUNTO 2: AUTOCOMPLETADO INTELIGENTE (LaTeX + Typst + Caret Mirror)
 // =========================================================================
+// Cache cross-file labels & bibitems per project (debounced background fetch)
+let _projectRefsCache = { project: '', typst: false, ts: 0, labels: [], bibitems: [], inflight: false };
+let _projectRefsTimer = null;
+
+function scheduleProjectRefBibScan(isTypst) {
+    if (typeof currentProject === 'undefined' || !currentProject) return;
+    const proj = currentProject;
+    const now = Date.now();
+    if (_projectRefsCache.project === proj && _projectRefsCache.typst === !!isTypst && (now - _projectRefsCache.ts) < 15000) {
+        return;
+    }
+    if (_projectRefsCache.inflight && _projectRefsCache.project === proj) return;
+    clearTimeout(_projectRefsTimer);
+    _projectRefsTimer = setTimeout(async () => {
+        if (_projectRefsCache.inflight && _projectRefsCache.project === proj) return;
+        _projectRefsCache.inflight = true;
+        try {
+            const labels = [];
+            const seenLabels = new Set();
+            const bibitems = [];
+            const seenBib = new Set();
+
+            if (isTypst) {
+                const res = await fetch(`/api/project/search?name=${encodeURIComponent(proj)}&q=${encodeURIComponent('<')}&case=1`);
+                if (res.ok) {
+                    const data = await res.json();
+                    const list = Array.isArray(data.matches) ? data.matches : [];
+                    const re = /<([a-zA-Z][a-zA-Z0-9_.:-]*)>/g;
+                    list.forEach(item => {
+                        const file = item && item.file ? String(item.file) : '';
+                        if (!file.toLowerCase().endsWith('.typ')) return;
+                        const text = item && item.text ? String(item.text) : '';
+                        let m;
+                        re.lastIndex = 0;
+                        while ((m = re.exec(text)) !== null) {
+                            const lbl = m[1].trim();
+                            if (lbl && !seenLabels.has(lbl)) {
+                                seenLabels.add(lbl);
+                                labels.push({ key: lbl, file });
+                            }
+                        }
+                    });
+                }
+            } else {
+                const [lblRes, bibRes] = await Promise.all([
+                    fetch(`/api/project/search?name=${encodeURIComponent(proj)}&q=${encodeURIComponent('\\label{')}&case=1`).catch(() => null),
+                    fetch(`/api/project/search?name=${encodeURIComponent(proj)}&q=${encodeURIComponent('\\bibitem')}&case=1`).catch(() => null)
+                ]);
+                if (lblRes && lblRes.ok) {
+                    const data = await lblRes.json();
+                    const list = Array.isArray(data.matches) ? data.matches : [];
+                    const labelRe = /\\label\{([^,\}\s]+)\}/g;
+                    list.forEach(item => {
+                        const file = item && item.file ? String(item.file) : '';
+                        const text = item && item.text ? String(item.text) : '';
+                        let m;
+                        labelRe.lastIndex = 0;
+                        while ((m = labelRe.exec(text)) !== null) {
+                            const lbl = m[1].trim();
+                            if (lbl && !seenLabels.has(lbl)) {
+                                seenLabels.add(lbl);
+                                labels.push({ key: lbl, file });
+                            }
+                        }
+                    });
+                }
+                if (bibRes && bibRes.ok) {
+                    const data = await bibRes.json();
+                    const list = Array.isArray(data.matches) ? data.matches : [];
+                    const bibRe = /\\bibitem(?:\[[^\]]*\])?\{([^,\}\s]+)\}/g;
+                    list.forEach(item => {
+                        const file = item && item.file ? String(item.file) : '';
+                        const text = item && item.text ? String(item.text) : '';
+                        let m;
+                        bibRe.lastIndex = 0;
+                        while ((m = bibRe.exec(text)) !== null) {
+                            const bkey = m[1].trim();
+                            if (bkey && !seenBib.has(bkey)) {
+                                seenBib.add(bkey);
+                                bibitems.push({ key: bkey, type: 'bibitem', title: '', file });
+                            }
+                        }
+                    });
+                }
+            }
+
+            if (typeof currentProject !== 'undefined' && currentProject === proj) {
+                _projectRefsCache = { project: proj, typst: !!isTypst, ts: Date.now(), labels, bibitems, inflight: false };
+            } else {
+                _projectRefsCache.inflight = false;
+            }
+        } catch (_) {
+            _projectRefsCache.inflight = false;
+        }
+    }, 150);
+}
+
 function collectDocumentLabelsAndBibitems() {
     const code = codeEditor.value || '';
     const labels = [];
     const seenLabels = new Set();
+    const labelMeta = new Map();
     const labelRe = /\\label\{([^,\}\s]+)\}/g;
     let m;
     while ((m = labelRe.exec(code)) !== null) {
@@ -779,12 +927,29 @@ function collectDocumentLabelsAndBibitems() {
             bibitems.push({ key: bkey, type: 'bibitem', title: (typeof currentLanguage !== 'undefined' && currentLanguage === 'en') ? 'Defined in document' : 'Definido en el documento', file: currentOpenFile || 'main.tex' });
         }
     }
-    return { labels, bibitems };
+
+    if (typeof currentProject !== 'undefined' && _projectRefsCache.project === currentProject && !_projectRefsCache.typst) {
+        _projectRefsCache.labels.forEach(entry => {
+            if (entry && entry.key && !seenLabels.has(entry.key)) {
+                seenLabels.add(entry.key);
+                labels.push(entry.key);
+                if (entry.file) labelMeta.set(entry.key, entry.file);
+            }
+        });
+        _projectRefsCache.bibitems.forEach(b => {
+            if (b && b.key && !seenBib.has(b.key)) {
+                seenBib.add(b.key);
+                bibitems.push({ key: b.key, type: 'bibitem', title: '', file: b.file || '' });
+            }
+        });
+    }
+    return { labels, labelMeta, bibitems };
 }
 
 function collectTypstLabels() {
     const code = codeEditor.value || '';
     const labels = [];
+    const labelMeta = new Map();
     const seen = new Set();
     const re = /<([a-zA-Z][a-zA-Z0-9_.:-]*)>/g;
     let m;
@@ -795,7 +960,16 @@ function collectTypstLabels() {
             labels.push(lbl);
         }
     }
-    return labels;
+    if (typeof currentProject !== 'undefined' && _projectRefsCache.project === currentProject && _projectRefsCache.typst) {
+        _projectRefsCache.labels.forEach(entry => {
+            if (entry && entry.key && !seen.has(entry.key)) {
+                seen.add(entry.key);
+                labels.push(entry.key);
+                if (entry.file) labelMeta.set(entry.key, entry.file);
+            }
+        });
+    }
+    return { labels, labelMeta };
 }
 
 function isInsideTypstMathMode(textBefore) {
@@ -935,9 +1109,10 @@ function updateAutocompleteSuggestions() {
         // Caso T1: @referencias (labels <...> del documento + claves .bib del proyecto)
         const atMatch = lineBefore.match(/(?:^|[\s(\[{,;])@([a-zA-Z0-9_.:-]*)$/);
         if (atMatch) {
+            scheduleProjectRefBibScan(true);
             const prefix = atMatch[1].toLowerCase();
             const replaceStart = pos - atMatch[1].length;
-            const labels = collectTypstLabels();
+            const { labels, labelMeta } = collectTypstLabels();
             const projectBibs = Array.isArray(window.projectBibEntries) ? window.projectBibEntries : [];
 
             const combined = [];
@@ -945,7 +1120,11 @@ function updateAutocompleteSuggestions() {
             labels.forEach(lbl => {
                 if (!seen.has(lbl)) {
                     seen.add(lbl);
-                    combined.push({ key: lbl, desc: (isEn ? 'Label <' : 'Etiqueta <') + lbl + '>' });
+                    const srcFile = labelMeta && labelMeta.get(lbl);
+                    const desc = srcFile
+                        ? `<${lbl}> • ${srcFile}`
+                        : ((isEn ? 'Label <' : 'Etiqueta <') + lbl + '>');
+                    combined.push({ key: lbl, desc });
                 }
             });
             projectBibs.forEach(b => {
@@ -1038,6 +1217,7 @@ function updateAutocompleteSuggestions() {
     // Caso B: \cite{prefijo (soporta múltiples citas separadas por coma \cite{k1,prefijo)
     const citeMatch = lineBefore.match(/\\(?:cite|parencite|footcite|textcite|citep|citet|autocite|supercite|nocite|Cite)\{([^\}]*)$/);
     if (citeMatch) {
+        scheduleProjectRefBibScan(false);
         const fullArg = citeMatch[1];
         const lastComma = fullArg.lastIndexOf(',');
         const keyPrefix = (lastComma !== -1 ? fullArg.substring(lastComma + 1) : fullArg).trim().toLowerCase();
@@ -1068,20 +1248,24 @@ function updateAutocompleteSuggestions() {
     // Caso C: \ref{prefijo o \eqref{prefijo
     const refMatch = lineBefore.match(/\\(?:ref|eqref|autoref|pageref|cref|Cref|vref)\{([^\}]*)$/);
     if (refMatch) {
+        scheduleProjectRefBibScan(false);
         const prefix = refMatch[1].trim().toLowerCase();
         const replaceStart = pos - refMatch[1].length;
         let replaceEnd = pos;
         if (codeEditor.value.charAt(pos) === '}') replaceEnd = pos + 1;
 
-        const { labels } = collectDocumentLabelsAndBibitems();
+        const { labels, labelMeta } = collectDocumentLabelsAndBibitems();
         const matches = labels.filter(l => l.toLowerCase().includes(prefix));
         if (matches.length > 0) {
             acTriggerInfo = { type: 'ref', replaceStart, replaceEnd };
-            acActiveItems = matches.slice(0, 12).map(lbl => ({
-                title: lbl,
-                desc: (isEn ? 'Label \\label{' : 'Etiqueta \\label{') + lbl + '}',
-                insertText: `${lbl}}`
-            }));
+            acActiveItems = matches.slice(0, 12).map(lbl => {
+                const srcFile = labelMeta && labelMeta.get(lbl);
+                return {
+                    title: lbl,
+                    desc: srcFile ? `\\label{${lbl}} • ${srcFile}` : ((isEn ? 'Label \\label{' : 'Etiqueta \\label{') + lbl + '}'),
+                    insertText: `${lbl}}`
+                };
+            });
             acSelectedIndex = 0;
             renderAutocompletePopup(isEn ? 'Cross References (\\label)' : 'Referencias Cruzadas (\\label)');
             return;
@@ -1349,6 +1533,10 @@ window.triggerLivePreviewCompile = triggerLivePreviewCompile;
 
 function triggerAutoSave() {
     const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    const fileToSave = currentOpenFile;
+    if (typeof window.setFileTabDirty === 'function' && fileToSave) {
+        window.setFileTabDirty(fileToSave, true);
+    }
     editorStatus.innerText = isEn ? 'Saving...' : 'Guardando...';
     editorStatus.style.color = '#FF6B35';
     clearTimeout(autoSaveTimer);
@@ -1360,13 +1548,16 @@ function triggerAutoSave() {
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({
                     name: currentProject,
-                    file: currentOpenFile,
+                    file: fileToSave,
                     code: codeEditor.value
                 })
             });
             const data = await res.json();
             if (data.success) {
                 lastMtime = data.mtime;
+                if (typeof window.setFileTabDirty === 'function' && fileToSave) {
+                    window.setFileTabDirty(fileToSave, false);
+                }
                 const enNow = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
                 editorStatus.innerHTML = `<span data-i18n="status_auto_saved">${enNow ? 'Auto-saved' : 'Guardado automático'}</span> ${typeof window.natexIcon === 'function' ? window.natexIcon('check', 12, 'nx-icon-ok') : ''}`;
                 editorStatus.style.color = '#10B981';
@@ -1513,23 +1704,37 @@ function updateEditorMetrics() {
 
     const raw = codeEditor.value || '';
     const chars = raw.length;
+    const activeFileStr = String(typeof currentOpenFile === 'string' ? currentOpenFile : '').toLowerCase();
+    const isTypstDoc = (typeof isTypstProject === 'function' && isTypstProject()) || activeFileStr.endsWith('.typ');
 
-    // Filtrar comentarios %, entornos de preámbulo y comandos LaTeX para contar palabras reales
-    let bodyText = raw;
-    const beginDocIdx = bodyText.indexOf('\\begin{document}');
-    if (beginDocIdx !== -1) {
-        bodyText = bodyText.substring(beginDocIdx + 16);
-    }
-    const endDocIdx = bodyText.lastIndexOf('\\end{document}');
-    if (endDocIdx !== -1) {
-        bodyText = bodyText.substring(0, endDocIdx);
-    }
+    let cleanText;
+    if (isTypstDoc) {
+        // Typst: quitar comentarios //, /* ... */, directivas #import/#include/#set/#show/#let y puntuación de sintaxis
+        cleanText = raw
+            .replace(/\/\*[\s\S]*?\*\//g, ' ')
+            .replace(/\/\/.*$/gm, ' ')
+            .replace(/^\s*#(?:import|include|set|show|let)\b[^\n]*/gm, ' ')
+            .replace(/#[a-zA-Z_][a-zA-Z0-9_-]*/g, ' ')
+            .replace(/<[a-zA-Z][a-zA-Z0-9_.:-]*>/g, ' ')
+            .replace(/[\{\}\[\]\(\)\$=#*`_~]/g, ' ');
+    } else {
+        // LaTeX: filtrar comentarios %, entornos de preámbulo y comandos LaTeX para contar palabras reales
+        let bodyText = raw;
+        const beginDocIdx = bodyText.indexOf('\\begin{document}');
+        if (beginDocIdx !== -1) {
+            bodyText = bodyText.substring(beginDocIdx + 16);
+        }
+        const endDocIdx = bodyText.lastIndexOf('\\end{document}');
+        if (endDocIdx !== -1) {
+            bodyText = bodyText.substring(0, endDocIdx);
+        }
 
-    const cleanText = bodyText
-        .replace(/%.*$/gm, ' ')
-        .replace(/\\(?:begin|end|label|ref|eqref|cite|parencite|usepackage|documentclass|includegraphics|bibliographystyle|bibliography)\{[^\}]*\}/g, ' ')
-        .replace(/\\[a-zA-Z@]+(\*?)/g, ' ')
-        .replace(/[\{\}\[\]\$\^&_~]/g, ' ');
+        cleanText = bodyText
+            .replace(/(^|[^\\])%.*$/gm, '$1 ')
+            .replace(/\\(?:begin|end|label|ref|eqref|cite|parencite|usepackage|documentclass|includegraphics|bibliographystyle|bibliography)\{[^\}]*\}/g, ' ')
+            .replace(/\\[a-zA-Z@]+(\*?)/g, ' ')
+            .replace(/[\{\}\[\]\$\^&_~]/g, ' ');
+    }
 
     const wordsArr = cleanText.trim().split(/\s+/).filter(w => w.length > 0 && /[a-zA-Z0-9áéíóúÁÉÍÓÚñÑüÜ]/.test(w));
     const words = wordsArr.length;
@@ -1598,7 +1803,7 @@ function initVersionHistoryModal() {
             });
             if (!confirmed) return;
 
-            codeEditor.value = selectedSnapshotObj.code;
+            editorInsertTextUndoSafe(codeEditor, 0, codeEditor.value.length, selectedSnapshotObj.code, 0, 0);
             updateLineNumbers();
             triggerAutoSave();
             parseDocumentOutline(codeEditor.value);

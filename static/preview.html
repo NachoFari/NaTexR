@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NaTexR v2 — Vista Previa</title>
+<title>NaTexR v1.2.0 — Vista Previa</title>
 <link rel="icon" href="/static/img/logo_64.png">
 <link rel="stylesheet" href="/static/css/natex.css">
 <script src="/static/js/icons.js"></script>
@@ -43,7 +43,7 @@
       <div class="pop-brand">
         <img src="/static/img/logo_32.png" alt="NaTexR" width="20" height="20" style="border-radius:4px;">
         <span>NaTex<span class="brand-r">R</span></span>
-        <span class="brand-v2-badge">v2</span>
+        <span class="brand-v2-badge">v1.2.0</span>
       </div>
       <span class="pop-proj" id="popProjLabel">Vista Previa</span>
     </div>
@@ -70,7 +70,21 @@ let projName = params.get('name') || '';
 let openFile = params.get('file') || 'main.tex';
 let zoomPct = parseInt(localStorage.getItem('natex_pop_zoom') || '100', 10) || 100;
 let paperMode = localStorage.getItem('natex_pdf_paper_mode') || 'classic';
-if (params.get('theme')) document.documentElement.setAttribute('data-theme', params.get('theme'));
+const THEME_NAME_RE = /^[a-z0-9_-]{1,32}$/i;
+function safeSameOriginUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('//')) return '';
+  try {
+    const u = new URL(trimmed, window.location.origin);
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && u.origin === window.location.origin) {
+      return u.pathname + u.search + u.hash;
+    }
+  } catch (_) {}
+  return '';
+}
+const initTheme = params.get('theme');
+if (initTheme && THEME_NAME_RE.test(initTheme)) document.documentElement.setAttribute('data-theme', initTheme);
 
 const stage = document.getElementById('popStage');
 const projLabel = document.getElementById('popProjLabel');
@@ -90,13 +104,27 @@ function applyZoom() {
   stage.querySelectorAll('.pop-page').forEach(p => { p.style.width = target + 'px'; });
 }
 
+let activeSvgBlobUrls = [];
+function revokeSvgBlobUrls(urls) {
+  if (!Array.isArray(urls)) return;
+  urls.forEach(u => {
+    if (u) {
+      try { URL.revokeObjectURL(u); } catch (_) {}
+    }
+  });
+}
+window.addEventListener('beforeunload', () => revokeSvgBlobUrls(activeSvgBlobUrls));
+
 function renderSvgPages(pages) {
   if (!Array.isArray(pages) || !pages.length) return;
+  const svgPages = pages.filter(p => typeof p === 'string');
+  if (!svgPages.length) return;
   if (emptyEl) emptyEl.style.display = 'none';
   const prevTop = stage.scrollTop;
   const existing = stage.querySelectorAll('.pop-page[data-kind="svg"]');
   stage.querySelectorAll('.pop-page[data-kind="pdf"]').forEach(el => el.remove());
-  for (let i = 0; i < pages.length; i++) {
+  const nextBlobUrls = [];
+  for (let i = 0; i < svgPages.length; i++) {
     let card = existing[i];
     if (!card) {
       card = document.createElement('div');
@@ -105,7 +133,19 @@ function renderSvgPages(pages) {
       stage.appendChild(card);
     }
     const pageNum = i + 1;
-    card.innerHTML = pages[i];
+    const blob = new Blob([svgPages[i]], { type: 'image/svg+xml' });
+    const blobUrl = URL.createObjectURL(blob);
+    nextBlobUrls.push(blobUrl);
+
+    const img = document.createElement('img');
+    img.src = blobUrl;
+    img.alt = 'Página ' + pageNum;
+    img.draggable = false;
+    img.style.display = 'block';
+    img.style.width = '100%';
+    img.style.height = 'auto';
+
+    card.replaceChildren(img);
     card.title = 'Doble clic para saltar al código';
     card.ondblclick = (ev) => {
       const r = card.getBoundingClientRect();
@@ -117,21 +157,25 @@ function renderSvgPages(pages) {
         page: pageNum,
         xRatio: (ev.clientX - r.left) / r.width,
         yRatio: (ev.clientY - r.top) / r.height,
-        totalPages: pages.length
+        totalPages: svgPages.length
       });
     };
   }
   const allSvg = stage.querySelectorAll('.pop-page[data-kind="svg"]');
-  for (let j = pages.length; j < allSvg.length; j++) allSvg[j].remove();
+  for (let j = svgPages.length; j < allSvg.length; j++) allSvg[j].remove();
+  const prevUrls = activeSvgBlobUrls;
+  activeSvgBlobUrls = nextBlobUrls;
+  setTimeout(() => revokeSvgBlobUrls(prevUrls), 250);
   applyZoom();
   stage.scrollTop = prevTop;
 }
 
 async function renderPdfUrl(url) {
-  if (!window.pdfjsLib || !url) return;
+  const safeUrl = safeSameOriginUrl(url);
+  if (!window.pdfjsLib || !safeUrl) return;
   try {
     window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdfjs/pdf.worker.min.js';
-    const doc = await window.pdfjsLib.getDocument(url).promise;
+    const doc = await window.pdfjsLib.getDocument(safeUrl).promise;
     const prevTop = stage.scrollTop;
     const frag = document.createDocumentFragment();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -167,6 +211,8 @@ async function renderPdfUrl(url) {
       await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
     }
     stage.querySelectorAll('.pop-page').forEach(el => el.remove());
+    revokeSvgBlobUrls(activeSvgBlobUrls);
+    activeSvgBlobUrls = [];
     if (emptyEl) emptyEl.style.display = 'none';
     stage.appendChild(frag);
     applyZoom();
@@ -178,16 +224,21 @@ async function renderPdfUrl(url) {
 
 if (ch) {
   ch.onmessage = (ev) => {
-    const m = ev.data || {};
-    if (m.project) {
+    const m = ev.data;
+    if (!m || typeof m !== 'object') return;
+    if (typeof m.project === 'string' && m.project) {
       projName = m.project;
-      openFile = m.file || openFile;
+      openFile = (typeof m.file === 'string' && m.file) ? m.file : openFile;
       projLabel.textContent = projName.replace(/_/g, ' ') + ' · ' + openFile;
     }
-    if (m.theme) document.documentElement.setAttribute('data-theme', m.theme);
+    if (typeof m.theme === 'string' && THEME_NAME_RE.test(m.theme)) {
+      document.documentElement.setAttribute('data-theme', m.theme);
+    }
     if (m.type === 'svg' && Array.isArray(m.pages)) renderSvgPages(m.pages);
-    if (m.type === 'pdf' && m.url) renderPdfUrl(m.url);
-    if (m.type === 'state' && m.theme) document.documentElement.setAttribute('data-theme', m.theme);
+    if (m.type === 'pdf' && typeof m.url === 'string') {
+      const safe = safeSameOriginUrl(m.url);
+      if (safe) renderPdfUrl(safe);
+    }
   };
   ch.postMessage({ type: 'ready' });
 }

@@ -198,7 +198,15 @@ function updateFilesList(files) {
     }
     imageFiles.forEach(f => {
         const li = document.createElement('li');
-        li.innerHTML = `<span>${escapeHtml(f)}</span><button class="btn-insert-code" onclick="copyFigureCode('${escapeHtml(f)}', this)">${galIcon('copy', 12)} Copiar</button>`;
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = f;
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'btn-insert-code';
+        copyBtn.innerHTML = `${galIcon('copy', 12)} Copiar`;
+        copyBtn.addEventListener('click', () => copyFigureCode(f, copyBtn));
+        li.appendChild(nameSpan);
+        li.appendChild(copyBtn);
         list.appendChild(li);
     });
 }
@@ -350,9 +358,11 @@ function renderGalleryGrid(filterProject) {
             ? `#figure(\n  image("${img.filename}", width: 70%),\n  caption: [${img.filename.replace(/_/g, ' ')}],\n) <fig:${cleanLabel}>`
             : `\\begin{figure}[htbp]\n    \\centering\n    \\includegraphics[width=0.7\\textwidth]{${img.filename}}\n    \\caption{${img.filename.replace(/_/g, ' ')}}\n    \\label{fig:${cleanLabel}}\n\\end{figure}`;
 
+        const safeImgUrl = typeof safeUrl === 'function' ? safeUrl(img.url, true) : '';
+        const imgSrc = safeImgUrl ? `${safeImgUrl}${safeImgUrl.includes('?') ? '&' : '?'}t=${Date.now()}` : '';
         card.innerHTML = `
             <div class="gallery-modal-thumb-box" title="${isEn ? `Click to copy ${engineName} code` : `Clic para copiar código ${engineName}`}">
-                <img src="${img.url}&t=${Date.now()}" alt="${escapeHtml(img.filename)}" loading="lazy">
+                <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(img.filename)}" loading="lazy">
             </div>
             <div class="gallery-modal-meta">
                 <span class="gallery-modal-filename" title="${escapeHtml(img.filename)}">${escapeHtml(img.filename)}</span>

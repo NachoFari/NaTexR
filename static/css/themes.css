@@ -7,6 +7,11 @@
    DEFINICIÓN DE VARIABLES CSS POR TEMA (20 TEMAS + ALIASES)
    ========================================================================== */
 
+/* :root fallback for semantic foreground accent text */
+:root {
+    --accent-text: var(--fox-orange);
+}
+
 /* 1. Fox - Zorro Clásico (Dark / Default) & Alias 'dark' */
 [data-theme="fox"],
 [data-theme="dark"] {
@@ -18,6 +23,7 @@
     --fox-orange: #FF6B35;
     --fox-orange-hover: #ff7e4a;
     --fox-orange-glow: rgba(255, 107, 53, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #ffffff;
     --text-main: #f3f4f8;
     --text-muted: #9499ad;
@@ -34,7 +40,8 @@
     --fox-orange: #EC4899;
     --fox-orange-hover: #f472b6;
     --fox-orange-glow: rgba(236, 72, 153, 0.28);
-    --on-accent: #ffffff;
+    --accent-text: #C2410C;
+    --on-accent: #111827;
     --scrollbar-thumb: rgba(15, 23, 42, 0.22);
     --scrollbar-thumb-hover: rgba(15, 23, 42, 0.38);
     --text-main: #1e293b;
@@ -51,6 +58,7 @@
     --fox-orange: #F472B6;
     --fox-orange-hover: #fb7185;
     --fox-orange-glow: rgba(244, 114, 182, 0.3);
+    --accent-text: #BE185D;
     --on-accent: #111827;
     --scrollbar-thumb: rgba(131, 103, 123, 0.3);
     --scrollbar-thumb-hover: rgba(131, 103, 123, 0.48);
@@ -68,7 +76,8 @@
     --fox-orange: #A855F7;
     --fox-orange-hover: #c084fc;
     --fox-orange-glow: rgba(168, 85, 247, 0.3);
-    --on-accent: #ffffff;
+    --accent-text: #7C3AED;
+    --on-accent: #111827;
     --scrollbar-thumb: rgba(126, 105, 171, 0.3);
     --scrollbar-thumb-hover: rgba(126, 105, 171, 0.48);
     --text-main: #2e1065;
@@ -85,6 +94,7 @@
     --fox-orange: #D97706;
     --fox-orange-hover: #f59e0b;
     --fox-orange-glow: rgba(217, 119, 6, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #ffffff;
     --text-main: #fdf6ed;
     --text-muted: #aa9486;
@@ -100,6 +110,7 @@
     --fox-orange: #EF4444;
     --fox-orange-hover: #f87171;
     --fox-orange-glow: rgba(239, 68, 68, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #ffffff;
     --text-main: #fbf0f4;
     --text-muted: #ad94a4;
@@ -115,6 +126,7 @@
     --fox-orange: #FBBF24;
     --fox-orange-hover: #fcd34d;
     --fox-orange-glow: rgba(251, 191, 36, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #111827;
     --text-main: #f1f5f9;
     --text-muted: #94a3b8;
@@ -130,6 +142,7 @@
     --fox-orange: #10B981;
     --fox-orange-hover: #34d399;
     --fox-orange-glow: rgba(16, 185, 129, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #ffffff;
     --text-main: #e6f9f0;
     --text-muted: #7fa996;
@@ -145,6 +158,7 @@
     --fox-orange: #06B6D4;
     --fox-orange-hover: #22d3ee;
     --fox-orange-glow: rgba(6, 182, 212, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #ffffff;
     --text-main: #edf8fa;
     --text-muted: #8ca5b5;
@@ -160,6 +174,7 @@
     --fox-orange: #84CC16;
     --fox-orange-hover: #a3e635;
     --fox-orange-glow: rgba(132, 204, 22, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #111827;
     --text-main: #f2f8ed;
     --text-muted: #8fa58b;
@@ -175,6 +190,7 @@
     --fox-orange: #F59E0B;
     --fox-orange-hover: #fbbf24;
     --fox-orange-glow: rgba(245, 158, 11, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #111827;
     --text-main: #fdfbf1;
     --text-muted: #a49e8a;
@@ -190,6 +206,7 @@
     --fox-orange: #60A5FA;
     --fox-orange-hover: #93c5fd;
     --fox-orange-glow: rgba(96, 165, 250, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #111827;
     --text-main: #f0f6ff;
     --text-muted: #91a4c0;
@@ -205,6 +222,7 @@
     --fox-orange: #EAB308;
     --fox-orange-hover: #facc15;
     --fox-orange-glow: rgba(234, 179, 8, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #111827;
     --text-main: #fefce8;
     --text-muted: #a9a07e;
@@ -220,6 +238,7 @@
     --fox-orange: #E879F9;
     --fox-orange-hover: #f0abfc;
     --fox-orange-glow: rgba(232, 121, 249, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #111827;
     --text-main: #fdf4ff;
     --text-muted: #b196c6;
@@ -235,6 +254,7 @@
     --fox-orange: #38BDF8;
     --fox-orange-hover: #7dd3fc;
     --fox-orange-glow: rgba(56, 189, 248, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #111827;
     --text-main: #f0f9ff;
     --text-muted: #84a6c0;
@@ -250,6 +270,7 @@
     --fox-orange: #8B5CF6;
     --fox-orange-hover: #a78bfa;
     --fox-orange-glow: rgba(139, 92, 246, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #ffffff;
     --text-main: #f5f3ff;
     --text-muted: #9e97cb;
@@ -265,6 +286,7 @@
     --fox-orange: #E11D48;
     --fox-orange-hover: #f43f5e;
     --fox-orange-glow: rgba(225, 29, 72, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #ffffff;
     --text-main: #fff1f2;
     --text-muted: #af8b96;
@@ -280,6 +302,7 @@
     --fox-orange: #22C55E;
     --fox-orange-hover: #4ade80;
     --fox-orange-glow: rgba(34, 197, 94, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #111827;
     --text-main: #dcfce7;
     --text-muted: #7ca988;
@@ -295,6 +318,7 @@
     --fox-orange: #EA580C;
     --fox-orange-hover: #f97316;
     --fox-orange-glow: rgba(234, 88, 12, 0.3);
+    --accent-text: var(--fox-orange);
     --on-accent: #ffffff;
     --text-main: #fff7ed;
     --text-muted: #b19888;
@@ -310,6 +334,7 @@
     --fox-orange: #94A3B8;
     --fox-orange-hover: #cbd5e1;
     --fox-orange-glow: rgba(148, 163, 184, 0.25);
+    --accent-text: var(--fox-orange);
     --on-accent: #111827;
     --text-main: #f8fafc;
     --text-muted: #7f899b;
@@ -404,7 +429,7 @@
 [data-theme="sakura"] .menu-btn:hover,
 [data-theme="unicorn"] .menu-btn:hover {
     background: var(--bg-elevated);
-    color: var(--fox-orange);
+    color: var(--accent-text, var(--fox-orange));
 }
 
 [data-theme="light"] .btn-secondary-compact,
@@ -622,7 +647,7 @@
 [data-theme="sakura"] .file-tree-item.active,
 [data-theme="unicorn"] .file-tree-item.active {
     background: var(--bg-elevated);
-    color: var(--fox-orange);
+    color: var(--accent-text, var(--fox-orange));
 }
 
 [data-theme="light"] .editor-find-bar,
@@ -749,7 +774,7 @@
     border-color: var(--fox-orange);
     background: var(--bg-elevated);
     box-shadow: 0 0 0 2px var(--fox-orange-glow);
-    color: var(--fox-orange);
+    color: var(--accent-text, var(--fox-orange));
 }
 
 .theme-card-mascot,
@@ -784,7 +809,7 @@
 }
 
 .theme-card-option.active .theme-card-name {
-    color: var(--fox-orange);
+    color: var(--accent-text, var(--fox-orange));
 }
 
 .theme-card-meta {
@@ -880,13 +905,22 @@
 
 .project-sidebar,
 [data-theme="light"] .project-sidebar,
+[data-theme="rabbit"] .project-sidebar,
+[data-theme="sakura"] .project-sidebar,
+[data-theme="unicorn"] .project-sidebar,
 .gallery-sidebar,
-[data-theme="light"] .gallery-sidebar {
+[data-theme="light"] .gallery-sidebar,
+[data-theme="rabbit"] .gallery-sidebar,
+[data-theme="sakura"] .gallery-sidebar,
+[data-theme="unicorn"] .gallery-sidebar {
     background-color: color-mix(in srgb, var(--bg-surface) 84%, transparent) !important;
 }
 
 .pane-header,
-[data-theme="light"] .pane-header {
+[data-theme="light"] .pane-header,
+[data-theme="rabbit"] .pane-header,
+[data-theme="sakura"] .pane-header,
+[data-theme="unicorn"] .pane-header {
     background-color: color-mix(in srgb, var(--bg-surface) 92%, transparent) !important;
 }
 
@@ -894,4 +928,29 @@
 .preview-content,
 .pdf-custom-viewer {
     background-color: color-mix(in srgb, var(--bg-elevated) 78%, transparent) !important;
+}
+
+/* Foreground accent text semantic overrides for WCAG AA contrast */
+.brand-name .brand-r,
+.brand-sub,
+.brand-v2-badge,
+.splash-brand-name .brand-r,
+.splash-brand-name .brand-v2-badge,
+.dash-brand-title .brand-r,
+.engine-latex,
+.engine-badge.engine-latex,
+.projects-table th.col-sortable.is-sorted,
+.project-row-active-pill,
+.outline-num,
+.settings-nav-btn.active {
+    color: var(--accent-text, var(--fox-orange));
+}
+
+[data-theme="light"] .brand-v2-badge,
+[data-theme="rabbit"] .brand-v2-badge,
+[data-theme="sakura"] .brand-v2-badge,
+[data-theme="unicorn"] .brand-v2-badge {
+    color: var(--accent-text, var(--fox-orange));
+    border-color: color-mix(in srgb, var(--accent-text, var(--fox-orange)) 42%, var(--border-color));
+    background: color-mix(in srgb, var(--fox-orange) 12%, var(--bg-surface));
 }

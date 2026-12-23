@@ -132,6 +132,60 @@ function updateEditorFileTitle() {
     el.innerHTML = `${getFileIcon(currentOpenFile, 14)} <span>${escapeHtml(currentOpenFile || '')}</span>`;
 }
 
+const dirtyFileTabs = new Set();
+
+function isTabDirty(filePath) {
+    if (typeof window.isFileTabDirty === 'function' && window.isFileTabDirty !== isTabDirty) {
+        try {
+            return Boolean(window.isFileTabDirty(filePath));
+        } catch (_) {}
+    }
+    return dirtyFileTabs.has(filePath);
+}
+
+function setFileTabDirty(filePath, isDirty) {
+    if (!filePath) return;
+    if (isDirty) dirtyFileTabs.add(filePath);
+    else dirtyFileTabs.delete(filePath);
+    renderOpenFileTabs();
+}
+window.setFileTabDirty = setFileTabDirty;
+
+function getDisambiguatedTabLabels(paths) {
+    const normalized = paths.map(p => String(p || '').replace(/\\/g, '/'));
+    const partsList = normalized.map(p => p.split('/').filter(Boolean));
+    const depth = partsList.map(() => 1);
+
+    let changed = true;
+    while (changed) {
+        changed = false;
+        const counts = new Map();
+        for (let i = 0; i < partsList.length; i++) {
+            const parts = partsList[i];
+            const label = parts.length ? parts.slice(-depth[i]).join('/') : normalized[i];
+            if (!counts.has(label)) counts.set(label, []);
+            counts.get(label).push(i);
+        }
+        for (const indices of counts.values()) {
+            if (indices.length > 1) {
+                for (const idx of indices) {
+                    if (depth[idx] < partsList[idx].length) {
+                        depth[idx] += 1;
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+
+    const labels = new Map();
+    for (let i = 0; i < paths.length; i++) {
+        const parts = partsList[i];
+        labels.set(paths[i], parts.length ? parts.slice(-depth[i]).join('/') : normalized[i]);
+    }
+    return labels;
+}
+
 function renderOpenFileTabs() {
     const container = document.getElementById('editorFileTabs');
     if (!container) return;
@@ -140,26 +194,39 @@ function renderOpenFileTabs() {
         openFileTabs.push(currentOpenFile);
     }
 
+    const tabLabels = getDisambiguatedTabLabels(openFileTabs);
+
     container.innerHTML = '';
     openFileTabs.forEach(filePath => {
         const isActive = filePath === currentOpenFile;
+        const isDirty = isTabDirty(filePath);
         const tab = document.createElement('div');
-        tab.className = 'editor-file-tab' + (isActive ? ' active' : '');
+        tab.className = 'editor-file-tab' + (isActive ? ' active' : '') + (isDirty ? ' is-dirty' : '');
         tab.setAttribute('role', 'tab');
         tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
         tab.title = filePath;
 
-        const baseName = filePath.split('/').pop();
+        const displayName = tabLabels.get(filePath) || filePath.split('/').pop();
         const iconSpan = document.createElement('span');
         iconSpan.className = 'editor-file-tab-icon';
         iconSpan.innerHTML = getFileIcon(filePath, 13);
 
         const nameSpan = document.createElement('span');
         nameSpan.className = 'editor-file-tab-name';
-        nameSpan.textContent = baseName;
+        nameSpan.textContent = displayName;
 
         tab.appendChild(iconSpan);
         tab.appendChild(nameSpan);
+
+        if (isDirty) {
+            const dirtyDot = document.createElement('span');
+            dirtyDot.className = 'editor-file-tab-dirty';
+            dirtyDot.textContent = '•';
+            dirtyDot.title = (typeof currentLanguage !== 'undefined' && currentLanguage === 'en') ? 'Unsaved changes' : 'Cambios sin guardar';
+            dirtyDot.setAttribute('aria-label', dirtyDot.title);
+            dirtyDot.style.cssText = 'color: var(--fox-orange); font-weight: 700; font-size: 14px; line-height: 1; margin-left: 2px;';
+            tab.appendChild(dirtyDot);
+        }
 
         if (openFileTabs.length > 1) {
             const closeBtn = document.createElement('button');
@@ -173,6 +240,20 @@ function renderOpenFileTabs() {
             };
             tab.appendChild(closeBtn);
         }
+
+        // Middle-click (button 1) closes the tab when more than one tab is open
+        tab.addEventListener('mousedown', (e) => {
+            if (e.button === 1 && openFileTabs.length > 1) {
+                e.preventDefault();
+            }
+        });
+        tab.addEventListener('auxclick', (e) => {
+            if (e.button === 1 && openFileTabs.length > 1) {
+                e.preventDefault();
+                e.stopPropagation();
+                closeOpenFileTab(filePath);
+            }
+        });
 
         tab.onclick = async () => {
             if (filePath === currentOpenFile) return;
@@ -227,9 +308,108 @@ function ensureBooktabsPackage() {
 }
 
 function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.innerText = text;
-    return div.innerHTML;
+    return String(text ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function safeUrl(raw, allowRelative = true) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('/')) {
+        if (!allowRelative || trimmed.startsWith('//')) return '';
+        try {
+            const u = new URL(trimmed, window.location.origin);
+            return u.origin === window.location.origin ? trimmed : '';
+        } catch (_) {
+            return '';
+        }
+    }
+    try {
+        const u = new URL(trimmed);
+        if (u.protocol === 'http:' || u.protocol === 'https:') {
+            return u.href;
+        }
+    } catch (_) {}
+    return '';
+}
+window.safeUrl = safeUrl;
+
+function renderSafeDialogTitle(el, title, titleText, titleIcon) {
+    if (!el) return;
+    el.innerHTML = '';
+
+    if (typeof titleIcon === 'string' && /^[a-zA-Z0-9_-]+$/.test(titleIcon) && typeof window.natexIcon === 'function') {
+        const iconWrap = document.createElement('span');
+        iconWrap.style.cssText = 'display:inline-flex;align-items:center;margin-right:6px;vertical-align:middle;';
+        iconWrap.innerHTML = window.natexIcon(titleIcon, 16);
+        el.appendChild(iconWrap);
+    }
+
+    if (titleText !== undefined && titleText !== null) {
+        el.appendChild(document.createTextNode(String(titleText)));
+        return;
+    }
+
+    const raw = String(title ?? '');
+    if (!raw.includes('<')) {
+        el.appendChild(document.createTextNode(raw));
+        return;
+    }
+
+    const ALLOWED_TAGS = new Set([
+        'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon',
+        'span', 'strong', 'em', 'b', 'i'
+    ]);
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const SVG_TAGS = new Set(['svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon']);
+    const ALLOWED_ATTRS = new Set([
+        'class', 'viewbox', 'width', 'height', 'fill', 'stroke',
+        'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray',
+        'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2',
+        'points', 'transform', 'aria-hidden', 'data-icon', 'data-icon-size', 'data-icon-class'
+    ]);
+
+    const tpl = document.createElement('template');
+    tpl.innerHTML = raw;
+
+    function cloneSafe(node) {
+        if (node.nodeType === Node.TEXT_NODE) {
+            return document.createTextNode(node.nodeValue || '');
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) {
+            return null;
+        }
+        const tag = node.tagName.toLowerCase();
+        if (tag === 'script' || tag === 'style' || tag === 'iframe' || tag === 'object' || tag === 'embed' || tag === 'foreignobject') {
+            return null;
+        }
+        if (!ALLOWED_TAGS.has(tag)) {
+            return document.createTextNode(node.textContent || '');
+        }
+        const clean = SVG_TAGS.has(tag)
+            ? document.createElementNS(SVG_NS, tag)
+            : document.createElement(tag);
+        for (const attr of node.attributes) {
+            const name = attr.name.toLowerCase();
+            if (name.startsWith('on') || !ALLOWED_ATTRS.has(name)) continue;
+            clean.setAttribute(attr.name, attr.value);
+        }
+        for (const child of node.childNodes) {
+            const clonedChild = cloneSafe(child);
+            if (clonedChild) clean.appendChild(clonedChild);
+        }
+        return clean;
+    }
+
+    for (const child of tpl.content.childNodes) {
+        const cloned = cloneSafe(child);
+        if (cloned) el.appendChild(cloned);
+    }
 }
 
 // Reemplazos elegantes de prompt() y confirm() (Sin ventanas nativas del navegador)
@@ -273,6 +453,8 @@ function showAppPrompt(arg1, arg2, arg3) {
     const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
     const {
         title = isEn ? 'New Item' : 'Nuevo Elemento',
+        titleText,
+        titleIcon,
         message = isEn ? 'Enter name:' : 'Introduce el nombre:',
         defaultValue = '',
         placeholder = '',
@@ -293,7 +475,7 @@ function showAppPrompt(arg1, arg2, arg3) {
             return;
         }
 
-        if (titleEl) titleEl.innerHTML = title;
+        if (titleEl) renderSafeDialogTitle(titleEl, title, titleText, titleIcon);
         if (descEl) descEl.innerText = message;
         inputEl.value = defaultValue;
         inputEl.placeholder = placeholder || '';
@@ -347,11 +529,15 @@ function showAppConfirm(arg1, arg2) {
     const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
     const {
         title = isEn ? 'Confirmation' : 'Confirmación',
+        titleText,
+        titleIcon,
         message = isEn ? 'Are you sure you want to proceed?' : '¿Estás seguro de que deseas continuar?',
         confirmText = isEn ? 'Confirm' : 'Aceptar',
-        cancelText = isEn ? 'Cancel' : 'Cancelar',
-        isDanger = true
+        cancelText = isEn ? 'Cancel' : 'Cancelar'
     } = opts;
+    const isDanger = opts.isDanger !== undefined
+        ? Boolean(opts.isDanger)
+        : (opts.danger !== undefined ? Boolean(opts.danger) : true);
 
     return new Promise((resolve) => {
         const modal = document.getElementById('modalAppConfirm');
@@ -365,7 +551,7 @@ function showAppConfirm(arg1, arg2) {
             return;
         }
 
-        if (titleEl) titleEl.innerHTML = title;
+        if (titleEl) renderSafeDialogTitle(titleEl, title, titleText, titleIcon);
         if (descEl) descEl.innerText = message;
         if (btnOk) {
             btnOk.innerText = confirmText;

@@ -2,13 +2,15 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, UNIX_EPOCH};
 
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path as AxumPath, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -28,11 +30,35 @@ use natex_typst::{compile_typst, resolve_typst_exe};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tokio::sync::Semaphore;
 use walkdir::WalkDir;
 
 use crate::{ai, tunnel, updater};
 
 const NO_CACHE_VALUE: &str = "no-cache, no-store, must-revalidate";
+const DEFAULT_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'self' blob:; frame-src 'self' blob:; connect-src 'self'";
+const ASSET_SANDBOX_CSP: &str = "default-src 'none'; sandbox";
+const MAX_PROJECT_NAME_CHARS: usize = 120;
+const MAX_FILE_PATH_CHARS: usize = 220;
+const MAX_SNAPSHOT_BYTES: usize = 5 * 1024 * 1024;
+const MAX_SEARCH_QUERY_CHARS: usize = 200;
+const MAX_VIRTUAL_FOLDER_CHARS: usize = 256;
+const MAX_VIRTUAL_FOLDER_DEPTH: usize = 8;
+const MAX_COPY_DEPTH: usize = 16;
+const MAX_COPY_FILES: usize = 5000;
+const MAX_COPY_BYTES: u64 = 500 * 1024 * 1024;
+const MAX_CONFIG_MAP_ENTRIES: usize = 64;
+const MAX_CONFIG_ENTRY_CHARS: usize = 64;
+const INLINE_SAFE_ASSET_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "pdf"];
+const HOST_COOKIE_NAME: &str = "natex_host";
+
+/// Request extension indicating whether the caller is an untrusted/external guest.
+#[derive(Clone, Copy, Debug)]
+pub struct IsGuest(pub bool);
+
+/// Request extension holding the TCP peer socket address when supplied by Axum.
+#[derive(Clone, Copy, Debug)]
+pub struct PeerAddr(pub Option<SocketAddr>);
 
 /// Shared application state passed to all Axum handlers.
 #[derive(Clone)]
@@ -40,21 +66,27 @@ pub struct AppState {
     pub runtime: RuntimeState,
     pub http_client: reqwest::Client,
     pub update_state: updater::SharedUpdateState,
+    pub host_token: String,
+    pub compile_semaphore: Arc<Semaphore>,
 }
 
 impl AppState {
-    pub fn new(runtime: RuntimeState) -> Self {
+    pub fn new(runtime: RuntimeState, host_token: String) -> Self {
         Self {
             runtime,
             http_client: reqwest::Client::new(),
             update_state: Arc::new(RwLock::new(updater::UpdateDownloadState::default())),
+            host_token,
+            compile_semaphore: Arc::new(Semaphore::new(3)),
         }
     }
 }
 
 /// Builds the complete Axum router matching NaTex v1.3.1 + Typst/Engine endpoints.
 pub fn build_router(state: AppState) -> Router {
+    let mw_state = state.clone();
     Router::new()
+        .route("/__natex_init", get(get_natex_init))
         .route("/", get(serve_index))
         .route("/index.html", get(serve_index))
         .route("/voice", get(serve_voice))
@@ -77,6 +109,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/project/rename", post(post_project_rename))
         .route("/api/project/duplicate", post(post_project_duplicate))
         .route("/api/project/delete", post(post_project_delete))
+        .route("/api/project/folders/create", post(post_folder_create))
+        .route("/api/project/folders/rename", post(post_folder_rename))
+        .route("/api/project/folders/delete", post(post_folder_delete))
+        .route("/api/project/move_folder", post(post_project_move_folder))
         .route("/api/engines", get(get_engines))
         .route("/api/project/file/create", post(post_file_create))
         .route("/api/project/file/delete", post(post_file_delete))
@@ -122,8 +158,67 @@ pub fn build_router(state: AppState) -> Router {
             post(post_system_download_and_install_update),
         )
         .route("/api/system/update_status", get(get_system_update_status))
+        .layer(middleware::from_fn_with_state(
+            mw_state,
+            security_and_guest_middleware,
+        ))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(state)
+}
+
+async fn security_and_guest_middleware(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|ci| ci.0);
+    let guest = is_external_guest(req.headers(), peer, &state.host_token);
+    req.extensions_mut().insert(PeerAddr(peer));
+    req.extensions_mut().insert(IsGuest(guest));
+
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+    if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(DEFAULT_CSP),
+        );
+    }
+    resp
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn has_proxy_headers(headers: &HeaderMap) -> bool {
+    for name in ["cf-connecting-ip", "cf-ray", "x-forwarded-for", "forwarded"] {
+        if let Some(val) = headers.get(name).and_then(|v| v.to_str().ok()) {
+            if !val.trim().is_empty() {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn extract_host_name(raw: &str) -> String {
@@ -148,23 +243,205 @@ fn extract_host_name(raw: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// Returns `true` when the request comes from an external guest via Cloudflare Tunnel or reverse proxy.
-pub fn is_external_guest(headers: &HeaderMap) -> bool {
-    for name in ["cf-connecting-ip", "cf-ray", "x-forwarded-for"] {
-        if let Some(val) = headers.get(name).and_then(|v| v.to_str().ok()) {
-            if !val.trim().is_empty() {
-                return true;
-            }
-        }
-    }
-
+fn is_loopback_host(headers: &HeaderMap) -> bool {
     let host = headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .map(extract_host_name)
         .unwrap_or_default();
+    host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
 
-    host != "localhost" && host != "127.0.0.1" && host != "::1"
+fn is_loopback_peer(peer: Option<SocketAddr>) -> bool {
+    peer.map(|addr| addr.ip().is_loopback()).unwrap_or(false)
+}
+
+fn is_loopback_direct(headers: &HeaderMap, peer: Option<SocketAddr>) -> bool {
+    !has_proxy_headers(headers) && is_loopback_peer(peer) && is_loopback_host(headers)
+}
+
+fn extract_cookie_token(headers: &HeaderMap) -> Option<&str> {
+    for val in headers.get_all(header::COOKIE) {
+        if let Ok(raw) = val.to_str() {
+            for part in raw.split(';') {
+                let kv = part.trim();
+                if let Some((k, v)) = kv.split_once('=') {
+                    if k.trim() == HOST_COOKIE_NAME {
+                        return Some(v.trim());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn has_valid_host_token(headers: &HeaderMap, host_token: &str) -> bool {
+    if host_token.is_empty() {
+        return false;
+    }
+    if let Some(hdr_tok) = headers
+        .get("x-natex-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+    {
+        if constant_time_eq(hdr_tok.as_bytes(), host_token.as_bytes()) {
+            return true;
+        }
+    }
+    if let Some(cookie_tok) = extract_cookie_token(headers) {
+        if constant_time_eq(cookie_tok.as_bytes(), host_token.as_bytes()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` when the request should be treated as an untrusted/external guest.
+pub fn is_external_guest(headers: &HeaderMap, peer: Option<SocketAddr>, host_token: &str) -> bool {
+    has_proxy_headers(headers)
+        || !is_loopback_peer(peer)
+        || !is_loopback_host(headers)
+        || !has_valid_host_token(headers, host_token)
+}
+
+fn is_hidden_project_meta_path(raw: &str) -> bool {
+    let normalized = raw.replace('\\', "/");
+    for seg in normalized.split('/') {
+        let s = seg.trim();
+        if s.is_empty() || s == "." {
+            continue;
+        }
+        if s == ".." || s.starts_with('.') {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
+    matches!(
+        base.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn is_disallowed_metadata_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified(),
+        std::net::IpAddr::V6(v6) => {
+            v6.is_unspecified()
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_link_local() || v4.is_unspecified())
+        }
+    }
+}
+
+fn validate_custom_api_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|_| "URL de API personalizada inválida.".to_string())?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err("La URL de API personalizada debe usar http:// o https://.".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("La URL de API personalizada no debe incluir credenciales.".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "La URL de API personalizada debe incluir un host válido.".to_string())?;
+    let host_lower = host.to_ascii_lowercase();
+    if host_lower == "metadata.google.internal" || host_lower == "169.254.169.254" {
+        return Err("Host de metadatos no permitido en custom_api_url.".to_string());
+    }
+    let bare = host_lower.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        if is_disallowed_metadata_ip(ip) {
+            return Err("Dirección IP no permitida en custom_api_url.".to_string());
+        }
+    }
+    Ok(parsed.to_string())
+}
+
+fn is_allowed_open_browser_url(target: &str, port: u16) -> Option<String> {
+    if target.is_empty()
+        || target.chars().any(|c| {
+            c.is_control() || c.is_whitespace() || c == '"' || c == '\'' || c == '`'
+        })
+    {
+        return None;
+    }
+
+    if target.starts_with('/') && !target.starts_with("//") {
+        let candidate = format!("http://127.0.0.1:{port}{target}");
+        let parsed = url::Url::parse(&candidate).ok()?;
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return None;
+        }
+        if parsed.host_str() != Some("127.0.0.1") || parsed.port() != Some(port) {
+            return None;
+        }
+        return Some(parsed.to_string());
+    }
+
+    let parsed = url::Url::parse(target).ok()?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+
+    let host = parsed.host_str().map(|h| h.to_ascii_lowercase())?;
+    if (parsed.scheme() == "http" || parsed.scheme() == "https")
+        && (host == "localhost" || host == "127.0.0.1")
+    {
+        return Some(parsed.to_string());
+    }
+
+    if parsed.scheme() == "https" && host == "github.com" {
+        let raw_path_lower = parsed.path().to_ascii_lowercase();
+        if raw_path_lower.contains("..") || raw_path_lower.contains("%2e") {
+            return None;
+        }
+        let segments: Vec<&str> = parsed.path_segments()?.collect();
+        if segments.first().copied() == Some("NachoFari")
+            && !segments.iter().any(|s| *s == ".." || *s == ".")
+        {
+            return Some(parsed.to_string());
+        }
+    }
+
+    None
 }
 
 fn guest_project_forbidden(is_guest: bool, state: &RuntimeState, proj: &str) -> bool {
@@ -189,22 +466,6 @@ fn json_err(msg: impl Into<String>) -> Json<Value> {
 
 fn json_err_status(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "success": false, "error": msg.into() }))).into_response()
-}
-
-fn is_allowed_local_url(target: &str) -> bool {
-    for prefix in ["http://localhost", "http://127.0.0.1"] {
-        if let Some(rest) = target.strip_prefix(prefix) {
-            if rest.is_empty()
-                || rest.starts_with(':')
-                || rest.starts_with('/')
-                || rest.starts_with('?')
-                || rest.starts_with('#')
-            {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 fn serve_bytes_response(
@@ -275,16 +536,60 @@ fn sanitize_rel_static_path(raw: &str) -> Option<PathBuf> {
 // ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
+struct InitQuery {
+    t: Option<String>,
+    p: Option<String>,
+}
+
+async fn get_natex_init(
+    State(state): State<AppState>,
+    Extension(PeerAddr(peer)): Extension<PeerAddr>,
+    headers: HeaderMap,
+    Query(q): Query<InitQuery>,
+) -> Response {
+    let token = q.t.as_deref().unwrap_or("").trim();
+    if !is_loopback_direct(&headers, peer)
+        || state.host_token.is_empty()
+        || !constant_time_eq(token.as_bytes(), state.host_token.as_bytes())
+    {
+        return (StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
+    }
+
+    let redirect_target = match q.p.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(proj)
+            if proj.chars().count() <= MAX_PROJECT_NAME_CHARS
+                && !proj.chars().any(|c| c.is_control())
+                && !is_hidden_project_meta_path(proj)
+                && resolve_safe_project_path(&state.runtime.paths.projects_dir, proj, None)
+                    .is_ok() =>
+        {
+            format!("/?p={}", percent_encode(proj))
+        }
+        _ => "/".to_string(),
+    };
+
+    let cookie = format!(
+        "{HOST_COOKIE_NAME}={}; HttpOnly; SameSite=Strict; Path=/",
+        state.host_token
+    );
+    let mut resp = Redirect::to(&redirect_target).into_response();
+    if let Ok(cookie_val) = HeaderValue::from_str(&cookie) {
+        resp.headers_mut().insert(header::SET_COOKIE, cookie_val);
+    }
+    resp
+}
+
+#[derive(Deserialize)]
 struct IndexQuery {
     p: Option<String>,
 }
 
 async fn serve_index(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<IndexQuery>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         let shared = state.runtime.get_shared_project();
         if q.p.as_deref() != Some(shared.as_str()) {
             let target = format!("/?p={}", percent_encode(&shared));
@@ -296,7 +601,13 @@ async fn serve_index(
     serve_file_from_disk(&path, "text/html; charset=utf-8", None)
 }
 
-async fn serve_voice(State(state): State<AppState>) -> Response {
+async fn serve_voice(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
+    if is_guest {
+        return (StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
+    }
     let path = state.runtime.paths.static_dir.join("voice.html");
     serve_file_from_disk(&path, "text/html; charset=utf-8", None)
 }
@@ -309,22 +620,31 @@ async fn serve_static(
         return (StatusCode::FORBIDDEN, "Acceso denegado").into_response();
     };
     let full = state.runtime.paths.static_dir.join(clean_rel);
-    if !full.is_file() {
+    let Ok(canon_static) = fs::canonicalize(&state.runtime.paths.static_dir) else {
         return (StatusCode::NOT_FOUND, "Archivo no encontrado").into_response();
+    };
+    let Ok(canon_full) = fs::canonicalize(&full) else {
+        return (StatusCode::NOT_FOUND, "Archivo no encontrado").into_response();
+    };
+    if !canon_full.starts_with(&canon_static) || !canon_full.is_file() {
+        return (StatusCode::FORBIDDEN, "Acceso denegado").into_response();
     }
-    let mime = mime_guess::from_path(&full)
+    let mime = mime_guess::from_path(&canon_full)
         .first_or_octet_stream()
         .essence_str()
         .to_string();
-    serve_file_from_disk(&full, &mime, None)
+    serve_file_from_disk(&canon_full, &mime, None)
 }
 
 // ---------------------------------------------------------------------------
 // Projects
 // ---------------------------------------------------------------------------
 
-async fn get_projects(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if is_external_guest(&headers) {
+async fn get_projects(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
+    if is_guest {
         let shared = state.runtime.get_shared_project();
         return Json(json!({ "projects": [shared], "current": shared })).into_response();
     }
@@ -340,8 +660,10 @@ async fn get_projects(State(state): State<AppState>, headers: HeaderMap) -> Resp
     Json(json!({ "projects": projects, "current": current })).into_response()
 }
 
-async fn get_projects_details(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let is_guest = is_external_guest(&headers);
+async fn get_projects_details(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
     let mut details = list_projects_details(&state.runtime.paths.projects_dir).unwrap_or_default();
     let current = if is_guest {
         let shared = state.runtime.get_shared_project();
@@ -356,7 +678,13 @@ async fn get_projects_details(State(state): State<AppState>, headers: HeaderMap)
             .unwrap_or_else(|_| "Mi_Primer_Documento".to_string())
     };
 
-    Json(json!({ "projects": details, "current": current })).into_response()
+    let folders = if is_guest {
+        Vec::new()
+    } else {
+        collect_all_project_folders(&state, &details)
+    };
+
+    Json(json!({ "projects": details, "current": current, "folders": folders })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -367,10 +695,9 @@ struct LoadProjectQuery {
 
 async fn get_project_load(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<LoadProjectQuery>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = q
         .name
         .filter(|s| !s.trim().is_empty())
@@ -378,6 +705,11 @@ async fn get_project_load(
 
     if guest_project_forbidden(is_guest, &state.runtime, &proj) {
         return (StatusCode::FORBIDDEN, "Acceso no autorizado al proyecto").into_response();
+    }
+    if let Some(ref f) = q.file {
+        if is_hidden_project_meta_path(f) {
+            return (StatusCode::FORBIDDEN, "Acceso no autorizado al archivo").into_response();
+        }
     }
 
     match load_project(&state.runtime.paths.projects_dir, &proj, q.file.as_deref()) {
@@ -403,10 +735,9 @@ struct CheckUpdateQuery {
 
 async fn get_project_check_update(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<CheckUpdateQuery>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = q
         .name
         .filter(|s| !s.trim().is_empty())
@@ -418,6 +749,9 @@ async fn get_project_check_update(
 
     let since = q.since.unwrap_or(0.0);
     let req_file = q.file.as_deref().unwrap_or("main.tex");
+    if is_hidden_project_meta_path(req_file) {
+        return (StatusCode::FORBIDDEN, "Acceso denegado").into_response();
+    }
 
     let target = match resolve_safe_project_path(
         &state.runtime.paths.projects_dir,
@@ -458,10 +792,9 @@ struct SaveProjectBody {
 
 async fn post_project_save(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<SaveProjectBody>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = body
         .name
         .filter(|s| !s.trim().is_empty())
@@ -470,8 +803,23 @@ async fn post_project_save(
     if guest_project_forbidden(is_guest, &state.runtime, &proj) {
         return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado a este proyecto");
     }
+    if proj.chars().count() > MAX_PROJECT_NAME_CHARS {
+        return json_err_status(
+            StatusCode::BAD_REQUEST,
+            "Nombre de proyecto demasiado largo (máx. 120 caracteres)",
+        );
+    }
 
     let req_file = body.file.as_deref().unwrap_or("");
+    if req_file.chars().count() > MAX_FILE_PATH_CHARS {
+        return json_err_status(
+            StatusCode::BAD_REQUEST,
+            "Ruta de archivo demasiado larga (máx. 220 caracteres)",
+        );
+    }
+    if is_hidden_project_meta_path(req_file) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado al archivo");
+    }
     let code = body.code.as_deref().unwrap_or("");
 
     match save_file(&state.runtime.paths.projects_dir, &proj, req_file, code) {
@@ -493,17 +841,29 @@ struct CreateProjectBody {
 
 async fn post_project_create(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<CreateProjectBody>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return json_err_status(
             StatusCode::FORBIDDEN,
             "Invitados no tienen permiso para crear proyectos",
         );
     }
 
-    let name = body.name.as_deref().unwrap_or("");
+    let name = body.name.as_deref().unwrap_or("").trim();
+    if name.is_empty() {
+        return json_err_status(StatusCode::BAD_REQUEST, "Nombre de proyecto vacío");
+    }
+    if name.chars().count() > MAX_PROJECT_NAME_CHARS {
+        return json_err_status(
+            StatusCode::BAD_REQUEST,
+            "Nombre de proyecto demasiado largo (máx. 120 caracteres)",
+        );
+    }
+    if is_hidden_project_meta_path(name) || is_windows_reserved_name(name) {
+        return json_err_status(StatusCode::BAD_REQUEST, "Nombre de proyecto inválido");
+    }
     let engine = body.engine.unwrap_or(EngineKind::Latex);
     let compiler = body
         .latex_compiler
@@ -527,14 +887,17 @@ struct CompileBody {
     name: Option<String>,
     code: Option<String>,
     file: Option<String>,
+    #[serde(default)]
+    allow_shell_escape: bool,
+    #[serde(default)]
+    confirm_shell_escape: bool,
 }
 
 async fn post_project_compile(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<CompileBody>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = body
         .name
         .filter(|s| !s.trim().is_empty())
@@ -549,6 +912,21 @@ async fn post_project_compile(
         Err(err) => return json_err_status(status_for_core_error(&err), err.to_string()),
     };
 
+    let _permit = match tokio::time::timeout(
+        Duration::from_secs(20),
+        state.compile_semaphore.acquire(),
+    )
+    .await
+    {
+        Ok(Ok(p)) => p,
+        _ => {
+            return json_err_status(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Demasiadas compilaciones concurrentes. Intenta nuevamente en unos segundos.",
+            );
+        }
+    };
+
     let mut meta = ProjectMeta::load(&proj_dir);
     let req_file = body
         .file
@@ -557,6 +935,9 @@ async fn post_project_compile(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| meta.engine.main_file())
         .to_string();
+    if is_hidden_project_meta_path(&req_file) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado al archivo");
+    }
     let code = body.code.unwrap_or_default();
 
     let use_typst = meta.engine == EngineKind::Typst || req_file.to_lowercase().ends_with(".typ");
@@ -605,7 +986,7 @@ async fn post_project_compile(
         .map(|c| (c.auto_install_packages, c.auto_bibtex_multipass))
         .unwrap_or((true, true));
     let compile_opts = LatexCompileOptions {
-        allow_shell_escape: !is_guest,
+        allow_shell_escape: !is_guest && body.allow_shell_escape && body.confirm_shell_escape,
         auto_install_packages: !is_guest && auto_install_packages,
         auto_bibtex_multipass,
     };
@@ -676,10 +1057,9 @@ async fn post_project_compile(
 
 async fn post_typst_live_preview(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<CompileBody>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = body
         .name
         .filter(|s| !s.trim().is_empty())
@@ -694,10 +1074,28 @@ async fn post_typst_live_preview(
         Err(err) => return json_err_status(status_for_core_error(&err), err.to_string()),
     };
 
+    let _permit = match tokio::time::timeout(
+        Duration::from_secs(15),
+        state.compile_semaphore.acquire(),
+    )
+    .await
+    {
+        Ok(Ok(p)) => p,
+        _ => {
+            return json_err_status(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Demasiadas vistas previas concurrentes. Intenta en un momento.",
+            );
+        }
+    };
+
     let req_file = body
         .file
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "main.typ".to_string());
+    if is_hidden_project_meta_path(&req_file) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado al archivo");
+    }
     let code = body.code.unwrap_or_default();
 
     let res = natex_typst::compile_typst_svg(&state.runtime.paths, &proj_dir, &req_file, &code).await;
@@ -715,10 +1113,9 @@ struct ProjectNameQuery {
 
 async fn get_project_engine(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<ProjectNameQuery>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = q
         .name
         .filter(|s| !s.trim().is_empty())
@@ -753,18 +1150,19 @@ struct SetEngineBody {
 
 async fn post_project_engine(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<SetEngineBody>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
+    if is_guest {
+        return json_err_status(
+            StatusCode::FORBIDDEN,
+            "Invitados no pueden cambiar el motor del proyecto",
+        );
+    }
     let proj = body
         .name
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| state.runtime.get_shared_project());
-
-    if guest_project_forbidden(is_guest, &state.runtime, &proj) {
-        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado");
-    }
 
     let (proj_dir, _) = match resolve_safe_project_path(&state.runtime.paths.projects_dir, &proj, None) {
         Ok(res) => res,
@@ -798,10 +1196,10 @@ async fn post_project_engine(
 
 async fn post_project_tags(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<ProjectTagsBody>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return json_err_status(StatusCode::FORBIDDEN, "Invitados no pueden editar etiquetas")
             .into_response();
     }
@@ -843,7 +1241,10 @@ struct ProjectTagsBody {
     tags: Vec<String>,
 }
 
-async fn get_engines(State(state): State<AppState>) -> Response {
+async fn get_engines(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
     let compiler_dir = state.runtime.paths.compiler_dir.clone();
     let (latex, typst_path, has_tlmgr) = tokio::task::spawn_blocking(move || {
         let latex = detect_available_engines(&compiler_dir);
@@ -853,6 +1254,15 @@ async fn get_engines(State(state): State<AppState>) -> Response {
     })
     .await
     .unwrap_or_default();
+
+    let typst_path_out = if is_guest {
+        String::new()
+    } else {
+        typst_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
 
     Json(json!({
         "success": true,
@@ -870,7 +1280,7 @@ async fn get_engines(State(state): State<AppState>) -> Response {
         },
         "typst": {
             "available": typst_path.is_some(),
-            "path": typst_path.map(|p| p.to_string_lossy().into_owned())
+            "path": typst_path_out
         }
     }))
     .into_response()
@@ -889,10 +1299,9 @@ struct FileCreateBody {
 
 async fn post_file_create(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<FileCreateBody>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = body
         .name
         .filter(|s| !s.trim().is_empty())
@@ -903,6 +1312,12 @@ async fn post_file_create(
     }
 
     let filename = body.filename.as_deref().unwrap_or("").trim();
+    if filename.chars().count() > MAX_FILE_PATH_CHARS {
+        return json_err_status(StatusCode::BAD_REQUEST, "Ruta de archivo demasiado larga");
+    }
+    if is_hidden_project_meta_path(filename) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado al archivo");
+    }
     let is_folder = body.is_folder.unwrap_or(false);
 
     match create_file_or_folder(&state.runtime.paths.projects_dir, &proj, filename, is_folder) {
@@ -919,10 +1334,9 @@ struct FileDeleteBody {
 
 async fn post_file_delete(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<FileDeleteBody>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = body
         .name
         .filter(|s| !s.trim().is_empty())
@@ -933,6 +1347,9 @@ async fn post_file_delete(
     }
 
     let filename = body.filename.as_deref().unwrap_or("").trim();
+    if is_hidden_project_meta_path(filename) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado al archivo");
+    }
     match delete_file(&state.runtime.paths.projects_dir, &proj, filename) {
         Ok(()) => Json(json!({ "success": true })).into_response(),
         Err(err) => json_err(err.to_string()).into_response(),
@@ -948,10 +1365,9 @@ struct FileRenameBody {
 
 async fn post_file_rename(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<FileRenameBody>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = body
         .name
         .filter(|s| !s.trim().is_empty())
@@ -963,6 +1379,12 @@ async fn post_file_rename(
 
     let old_name = body.old_filename.as_deref().unwrap_or("").trim();
     let new_name = body.new_filename.as_deref().unwrap_or("").trim();
+    if new_name.chars().count() > MAX_FILE_PATH_CHARS {
+        return json_err_status(StatusCode::BAD_REQUEST, "Nombre de archivo demasiado largo");
+    }
+    if is_hidden_project_meta_path(old_name) || is_hidden_project_meta_path(new_name) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado al archivo");
+    }
     match rename_file(&state.runtime.paths.projects_dir, &proj, old_name, new_name) {
         Ok(renamed) => Json(json!({ "success": true, "new_filename": renamed })).into_response(),
         Err(err) => json_err(err.to_string()).into_response(),
@@ -978,10 +1400,9 @@ struct FileMoveBody {
 
 async fn post_file_move(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<FileMoveBody>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = body
         .name
         .filter(|s| !s.trim().is_empty())
@@ -993,6 +1414,9 @@ async fn post_file_move(
 
     let src = body.src.as_deref().unwrap_or("").trim();
     let dest = body.dest_folder.as_deref().unwrap_or("").trim();
+    if is_hidden_project_meta_path(src) || is_hidden_project_meta_path(dest) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado al archivo");
+    }
     match move_file(&state.runtime.paths.projects_dir, &proj, src, dest) {
         Ok(new_path) => Json(json!({ "success": true, "new_path": new_path })).into_response(),
         Err(err) => json_err(err.to_string()).into_response(),
@@ -1009,10 +1433,9 @@ struct SnapshotBody {
 
 async fn post_project_snapshot(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<SnapshotBody>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = body
         .name
         .filter(|s| !s.trim().is_empty())
@@ -1022,18 +1445,31 @@ async fn post_project_snapshot(
         return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado");
     }
 
-    let (proj_dir, _) = match resolve_safe_project_path(&state.runtime.paths.projects_dir, &proj, None) {
-        Ok(res) => res,
-        Err(_) => return json_err("Proyecto inválido").into_response(),
-    };
-
     let req_file = body
         .file
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("main.tex");
+    if is_hidden_project_meta_path(req_file) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado al archivo");
+    }
+    let (proj_dir, _) = match resolve_safe_project_path(
+        &state.runtime.paths.projects_dir,
+        &proj,
+        Some(req_file),
+    ) {
+        Ok(res) => res,
+        Err(_) => return json_err_status(StatusCode::BAD_REQUEST, "Proyecto o archivo inválido"),
+    };
+
     let code = body.code.as_deref().unwrap_or("");
+    if code.len() > MAX_SNAPSHOT_BYTES {
+        return json_err_status(
+            StatusCode::BAD_REQUEST,
+            "El snapshot excede el tamaño máximo permitido (5 MB)",
+        );
+    }
     let label = body
         .label
         .as_deref()
@@ -1051,10 +1487,9 @@ struct HistoryQuery {
 
 async fn get_project_history(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<HistoryQuery>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = q
         .name
         .filter(|s| !s.trim().is_empty())
@@ -1064,12 +1499,19 @@ async fn get_project_history(
         return (StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
     }
 
-    let (proj_dir, _) = match resolve_safe_project_path(&state.runtime.paths.projects_dir, &proj, None) {
+    let req_file = q.file.as_deref().unwrap_or("main.tex");
+    if is_hidden_project_meta_path(req_file) {
+        return (StatusCode::FORBIDDEN, "Acceso no autorizado al archivo").into_response();
+    }
+    let (proj_dir, _) = match resolve_safe_project_path(
+        &state.runtime.paths.projects_dir,
+        &proj,
+        Some(req_file),
+    ) {
         Ok(res) if res.0.is_dir() => res,
         _ => return Json(json!({ "success": false, "snapshots": [] })).into_response(),
     };
 
-    let req_file = q.file.as_deref().unwrap_or("main.tex");
     let snapshots = list_snapshots(&proj_dir, req_file);
     Json(json!({ "success": true, "snapshots": snapshots })).into_response()
 }
@@ -1082,10 +1524,9 @@ struct HistoryContentQuery {
 
 async fn get_project_history_content(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<HistoryContentQuery>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = q
         .name
         .filter(|s| !s.trim().is_empty())
@@ -1119,10 +1560,9 @@ struct AssetQuery {
 
 async fn get_project_asset(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<AssetQuery>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = q
         .name
         .filter(|s| !s.trim().is_empty())
@@ -1133,6 +1573,9 @@ async fn get_project_asset(
     }
 
     let req_asset = q.file.as_deref().unwrap_or("");
+    if is_hidden_project_meta_path(req_asset) {
+        return (StatusCode::FORBIDDEN, "Acceso denegado a recursos").into_response();
+    }
     let Ok((_, Some(asset_path))) =
         resolve_safe_project_path(&state.runtime.paths.projects_dir, &proj, Some(req_asset))
     else {
@@ -1143,11 +1586,32 @@ async fn get_project_asset(
         return (StatusCode::NOT_FOUND, "Recurso no encontrado").into_response();
     }
 
+    let ext = asset_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let force_attachment = !INLINE_SAFE_ASSET_EXTS.contains(&ext.as_str());
+    let disp = if force_attachment {
+        let fname = asset_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "asset".to_string());
+        Some(format!("attachment; filename=\"{}\"", percent_encode(&fname)))
+    } else {
+        None
+    };
+
     let mime = mime_guess::from_path(&asset_path)
         .first_or_octet_stream()
         .essence_str()
         .to_string();
-    serve_file_from_disk(&asset_path, &mime, None)
+    let mut resp = serve_file_from_disk(&asset_path, &mime, disp.as_deref());
+    resp.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(ASSET_SANDBOX_CSP),
+    );
+    resp
 }
 
 #[derive(Deserialize)]
@@ -1159,10 +1623,9 @@ struct UploadBase64Body {
 
 async fn post_upload_base64(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<UploadBase64Body>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = body
         .project
         .filter(|s| !s.trim().is_empty())
@@ -1173,6 +1636,9 @@ async fn post_upload_base64(
     }
 
     let filename = body.filename.as_deref().unwrap_or("imagen.png");
+    if is_hidden_project_meta_path(filename) {
+        return json_err_status(StatusCode::FORBIDDEN, "Nombre de archivo no permitido");
+    }
     let data = body.data.as_deref().unwrap_or("");
     match upload_base64(&state.runtime.paths.projects_dir, &proj, filename, data) {
         Ok(final_name) => Json(json!({ "success": true, "filename": final_name })).into_response(),
@@ -1188,10 +1654,9 @@ struct AssetDeleteBody {
 
 async fn post_asset_delete(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<AssetDeleteBody>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = body
         .project
         .filter(|s| !s.trim().is_empty())
@@ -1202,6 +1667,9 @@ async fn post_asset_delete(
     }
 
     let req_asset = body.filename.as_deref().unwrap_or("").trim();
+    if is_hidden_project_meta_path(req_asset) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado al archivo");
+    }
     match delete_asset(&state.runtime.paths.projects_dir, &proj, req_asset) {
         Ok(()) => Json(json!({ "success": true })).into_response(),
         Err(err) => json_err(err.to_string()).into_response(),
@@ -1217,10 +1685,9 @@ struct AssetRenameBody {
 
 async fn post_asset_rename(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<AssetRenameBody>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = body
         .project
         .filter(|s| !s.trim().is_empty())
@@ -1232,6 +1699,9 @@ async fn post_asset_rename(
 
     let old_rel = body.old_name.as_deref().unwrap_or("");
     let new_base = body.new_name.as_deref().unwrap_or("");
+    if is_hidden_project_meta_path(old_rel) || is_hidden_project_meta_path(new_base) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado al archivo");
+    }
     match rename_asset(&state.runtime.paths.projects_dir, &proj, old_rel, new_base) {
         Ok((old_n, new_n)) => {
             Json(json!({ "success": true, "old_name": old_n, "new_name": new_n })).into_response()
@@ -1248,10 +1718,9 @@ struct DownloadTexQuery {
 
 async fn get_download_tex(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<DownloadTexQuery>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = q
         .name
         .filter(|s| !s.trim().is_empty())
@@ -1274,6 +1743,9 @@ async fn get_download_tex(
         .filter(|s| !s.is_empty())
         .unwrap_or(default_main)
         .to_string();
+    if is_hidden_project_meta_path(&req_file) {
+        return (StatusCode::FORBIDDEN, "Acceso no autorizado al archivo").into_response();
+    }
 
     let file_path = match resolve_safe_project_path(
         &state.runtime.paths.projects_dir,
@@ -1310,10 +1782,9 @@ async fn get_download_tex(
 
 async fn get_export_zip(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<ProjectNameQuery>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = q
         .name
         .filter(|s| !s.trim().is_empty())
@@ -1341,10 +1812,10 @@ struct ImportZipBody {
 
 async fn post_import_zip(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<ImportZipBody>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return json_err_status(
             StatusCode::FORBIDDEN,
             "Invitados no tienen permiso para importar proyectos",
@@ -1380,10 +1851,9 @@ struct PdfQuery {
 
 async fn get_pdf(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<PdfQuery>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = q
         .name
         .filter(|s| !s.trim().is_empty())
@@ -1399,6 +1869,9 @@ async fn get_pdf(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("main.pdf");
+    if is_hidden_project_meta_path(raw_pdf) {
+        return (StatusCode::FORBIDDEN, "Acceso denegado al PDF").into_response();
+    }
     let req_pdf = if raw_pdf.to_lowercase().ends_with(".pdf") {
         raw_pdf.to_string()
     } else {
@@ -1437,8 +1910,11 @@ async fn get_pdf(
     }
 }
 
-async fn get_gallery_all(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let target_projects = if is_external_guest(&headers) {
+async fn get_gallery_all(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
+    let target_projects = if is_guest {
         vec![state.runtime.get_shared_project()]
     } else {
         list_projects(&state.runtime.paths.projects_dir).unwrap_or_default()
@@ -1452,8 +1928,10 @@ async fn get_gallery_all(State(state): State<AppState>, headers: HeaderMap) -> R
 // Templates
 // ---------------------------------------------------------------------------
 
-async fn get_templates(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let is_guest = is_external_guest(&headers);
+async fn get_templates(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
     let list = list_templates(&state.runtime.paths, is_guest);
     Json(list).into_response()
 }
@@ -1469,10 +1947,9 @@ struct ApplyTemplateBody {
 
 async fn post_templates_apply(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<ApplyTemplateBody>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = body
         .project
         .filter(|s| !s.trim().is_empty())
@@ -1485,6 +1962,14 @@ async fn post_templates_apply(
     let tpl_id = body.template.as_deref().unwrap_or("");
     let target_file = body.target_file.as_deref().unwrap_or("main.tex");
     let mode = body.mode.as_deref().unwrap_or("replace");
+    if is_hidden_project_meta_path(target_file)
+        || body
+            .new_filename
+            .as_deref()
+            .is_some_and(is_hidden_project_meta_path)
+    {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado al archivo");
+    }
 
     match apply_template(
         &state.runtime.paths,
@@ -1513,10 +1998,10 @@ struct SaveTemplateBody {
 
 async fn post_templates_save(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<SaveTemplateBody>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return json_err_status(
             StatusCode::FORBIDDEN,
             "Invitados no tienen permiso para guardar plantillas",
@@ -1548,10 +2033,9 @@ struct SynctexForwardQuery {
 
 async fn get_synctex_forward(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<SynctexForwardQuery>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = q
         .project
         .filter(|s| !s.trim().is_empty())
@@ -1567,6 +2051,9 @@ async fn get_synctex_forward(
     };
 
     let req_file = q.file.as_deref().unwrap_or("main.tex");
+    if is_hidden_project_meta_path(req_file) {
+        return (StatusCode::FORBIDDEN, "Acceso no autorizado al archivo").into_response();
+    }
     let line = q.line.unwrap_or(1);
     let page = forward_search(&proj_dir, req_file, line);
 
@@ -1584,10 +2071,9 @@ struct SynctexInverseQuery {
 
 async fn get_synctex_inverse(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<SynctexInverseQuery>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = q
         .project
         .filter(|s| !s.trim().is_empty())
@@ -1603,6 +2089,9 @@ async fn get_synctex_inverse(
     };
 
     let req_file = q.file.as_deref().unwrap_or("main.tex");
+    if is_hidden_project_meta_path(req_file) {
+        return (StatusCode::FORBIDDEN, "Acceso no autorizado al archivo").into_response();
+    }
     let page = q.page.unwrap_or(1);
     let x = q.x.unwrap_or(0.0);
     let y = q.y.unwrap_or(0.0);
@@ -1617,8 +2106,24 @@ async fn get_synctex_inverse(
 // Config
 // ---------------------------------------------------------------------------
 
-async fn get_config(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let is_guest = is_external_guest(&headers);
+fn apply_api_key_update(target: &mut String, data: &Value, key_field: &str, clear_field: &str) {
+    if data.get(clear_field).and_then(Value::as_bool) == Some(true) {
+        target.clear();
+        return;
+    }
+    if let Some(v) = data.get(key_field).and_then(Value::as_str) {
+        let trimmed = v.trim();
+        if trimmed.is_empty() || trimmed == "__KEEP__" || trimmed == "••••••••" {
+            return;
+        }
+        *target = trimmed.to_string();
+    }
+}
+
+async fn get_config(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
     let cfg = state
         .runtime
         .config
@@ -1629,6 +2134,11 @@ async fn get_config(State(state): State<AppState>, headers: HeaderMap) -> Respon
     if is_guest {
         return Json(json!({
             "ai_provider": cfg.ai_provider,
+            "has_gemini_key": false,
+            "has_openai_key": false,
+            "has_claude_key": false,
+            "has_nvidia_key": false,
+            "has_custom_key": false,
             "theme": cfg.theme,
             "custom_color": cfg.custom_color,
             "language": cfg.language,
@@ -1647,13 +2157,18 @@ async fn get_config(State(state): State<AppState>, headers: HeaderMap) -> Respon
 
     Json(json!({
         "ai_provider": cfg.ai_provider,
-        "gemini_api_key": cfg.gemini_api_key,
-        "openai_api_key": cfg.openai_api_key,
-        "claude_api_key": cfg.claude_api_key,
-        "nvidia_api_key": cfg.nvidia_api_key,
+        "gemini_api_key": "",
+        "openai_api_key": "",
+        "claude_api_key": "",
+        "nvidia_api_key": "",
+        "custom_api_key": "",
+        "has_gemini_key": !cfg.gemini_api_key.trim().is_empty(),
+        "has_openai_key": !cfg.openai_api_key.trim().is_empty(),
+        "has_claude_key": !cfg.claude_api_key.trim().is_empty(),
+        "has_nvidia_key": !cfg.nvidia_api_key.trim().is_empty(),
+        "has_custom_key": !cfg.custom_api_key.trim().is_empty(),
         "ai_model": cfg.ai_model,
         "custom_api_url": cfg.custom_api_url,
-        "custom_api_key": cfg.custom_api_key,
         "theme": cfg.theme,
         "custom_color": cfg.custom_color,
         "language": cfg.language,
@@ -1672,12 +2187,21 @@ async fn get_config(State(state): State<AppState>, headers: HeaderMap) -> Respon
 
 async fn post_config(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(data): Json<Value>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return (StatusCode::FORBIDDEN, "Ajustes no accesibles para invitados").into_response();
     }
+
+    let validated_custom_url = if let Some(v) = data.get("custom_api_url").and_then(Value::as_str) {
+        match validate_custom_api_url(v) {
+            Ok(url) => Some(url),
+            Err(err) => return json_err_status(StatusCode::BAD_REQUEST, err),
+        }
+    } else {
+        None
+    };
 
     {
         let Ok(mut cfg) = state.runtime.config.write() else {
@@ -1687,26 +2211,16 @@ async fn post_config(
         if let Some(v) = data.get("ai_provider").and_then(Value::as_str) {
             cfg.ai_provider = v.to_string();
         }
-        if let Some(v) = data.get("gemini_api_key").and_then(Value::as_str) {
-            cfg.gemini_api_key = v.to_string();
-        }
-        if let Some(v) = data.get("openai_api_key").and_then(Value::as_str) {
-            cfg.openai_api_key = v.to_string();
-        }
-        if let Some(v) = data.get("claude_api_key").and_then(Value::as_str) {
-            cfg.claude_api_key = v.to_string();
-        }
-        if let Some(v) = data.get("nvidia_api_key").and_then(Value::as_str) {
-            cfg.nvidia_api_key = v.to_string();
-        }
+        apply_api_key_update(&mut cfg.gemini_api_key, &data, "gemini_api_key", "clear_gemini_key");
+        apply_api_key_update(&mut cfg.openai_api_key, &data, "openai_api_key", "clear_openai_key");
+        apply_api_key_update(&mut cfg.claude_api_key, &data, "claude_api_key", "clear_claude_key");
+        apply_api_key_update(&mut cfg.nvidia_api_key, &data, "nvidia_api_key", "clear_nvidia_key");
+        apply_api_key_update(&mut cfg.custom_api_key, &data, "custom_api_key", "clear_custom_key");
         if let Some(v) = data.get("ai_model").and_then(Value::as_str) {
-            cfg.ai_model = v.to_string();
+            cfg.ai_model = v.trim().chars().take(100).collect();
         }
-        if let Some(v) = data.get("custom_api_url").and_then(Value::as_str) {
-            cfg.custom_api_url = v.to_string();
-        }
-        if let Some(v) = data.get("custom_api_key").and_then(Value::as_str) {
-            cfg.custom_api_key = v.to_string();
+        if let Some(url) = validated_custom_url {
+            cfg.custom_api_url = url;
         }
         if let Some(v) = data.get("theme").and_then(Value::as_str) {
             cfg.theme = v.to_string();
@@ -1727,13 +2241,13 @@ async fn post_config(
             cfg.theme_effects = v;
         }
         if let Some(v) = data.get("theme_effects_frequency").and_then(Value::as_u64) {
-            cfg.theme_effects_frequency = (v as u32).clamp(20, 200);
+            cfg.theme_effects_frequency = (v.min(200) as u32).max(20);
         } else if let Some(v) = data
             .get("theme_effects_frequency")
             .and_then(Value::as_str)
-            .and_then(|s| s.parse::<u32>().ok())
+            .and_then(|s| s.parse::<u64>().ok())
         {
-            cfg.theme_effects_frequency = v.clamp(20, 200);
+            cfg.theme_effects_frequency = (v.min(200) as u32).max(20);
         }
         if let Some(v) = data.get("auto_install_packages").and_then(Value::as_bool) {
             cfg.auto_install_packages = v;
@@ -1743,8 +2257,15 @@ async fn post_config(
         }
         if let Some(obj) = data.get("feature_prefs").and_then(Value::as_object) {
             for (k, val) in obj {
+                if k.chars().count() > MAX_CONFIG_ENTRY_CHARS {
+                    continue;
+                }
                 if let Some(b) = val.as_bool() {
-                    cfg.feature_prefs.insert(k.clone(), b);
+                    if cfg.feature_prefs.contains_key(k)
+                        || cfg.feature_prefs.len() < MAX_CONFIG_MAP_ENTRIES
+                    {
+                        cfg.feature_prefs.insert(k.clone(), b);
+                    }
                 } else if val.is_null() {
                     cfg.feature_prefs.remove(k);
                 }
@@ -1752,12 +2273,19 @@ async fn post_config(
         }
         if let Some(obj) = data.get("custom_keybindings").and_then(Value::as_object) {
             for (k, val) in obj {
+                if k.chars().count() > MAX_CONFIG_ENTRY_CHARS {
+                    continue;
+                }
                 if let Some(s) = val.as_str() {
                     let trimmed = s.trim();
                     if trimmed.is_empty() {
                         cfg.custom_keybindings.remove(k);
-                    } else {
-                        cfg.custom_keybindings.insert(k.clone(), trimmed.to_string());
+                    } else if trimmed.chars().count() <= MAX_CONFIG_ENTRY_CHARS
+                        && (cfg.custom_keybindings.contains_key(k)
+                            || cfg.custom_keybindings.len() < MAX_CONFIG_MAP_ENTRIES)
+                    {
+                        cfg.custom_keybindings
+                            .insert(k.clone(), trimmed.to_string());
                     }
                 } else if val.is_null() {
                     cfg.custom_keybindings.remove(k);
@@ -1786,10 +2314,10 @@ struct AiChatBody {
 
 async fn post_ai_chat(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<AiChatBody>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return (
             StatusCode::FORBIDDEN,
             "Asistente IA deshabilitado para invitados externos",
@@ -1826,26 +2354,37 @@ async fn post_ai_chat(
     }
 }
 
-async fn get_voice_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let is_guest = is_external_guest(&headers);
+async fn get_voice_status(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
     let (has_gemini_key, current_project) = state
         .runtime
         .config
         .read()
         .map(|c| (!c.gemini_api_key.trim().is_empty(), c.last_project.clone()))
         .unwrap_or((false, "Mi_Primer_Documento".to_string()));
-    let tunnel_url = state
-        .runtime
-        .tunnel_url
-        .read()
-        .ok()
-        .and_then(|g| g.clone());
+    let tunnel_url = if is_guest {
+        None
+    } else {
+        state
+            .runtime
+            .tunnel_url
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+    };
+    let port_val = if is_guest {
+        Value::Null
+    } else {
+        json!(state.runtime.port)
+    };
 
     Json(json!({
         "has_gemini_key": if is_guest { false } else { has_gemini_key },
         "tunnel_url": tunnel_url,
         "local_ip": if is_guest { "".to_string() } else { get_local_ip() },
-        "port": state.runtime.port,
+        "port": port_val,
         "current_project": if is_guest { state.runtime.get_shared_project() } else { current_project }
     }))
     .into_response()
@@ -1862,10 +2401,15 @@ struct VoiceProcessBody {
 
 async fn post_voice_process(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<VoiceProcessBody>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
+    if is_guest {
+        return json_err_status(
+            StatusCode::FORBIDDEN,
+            "El dictado por voz no está disponible para invitados externos",
+        );
+    }
     let audio_b64 = body.audio_base64.as_deref().unwrap_or("");
     let mime = body.mime_type.as_deref().unwrap_or("audio/webm");
     let title = body.title.as_deref().unwrap_or("").trim();
@@ -1899,10 +2443,10 @@ struct TunnelQuery {
 
 async fn get_tunnel_start(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<TunnelQuery>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return (StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
     }
 
@@ -1926,8 +2470,11 @@ async fn get_tunnel_start(
     }
 }
 
-async fn get_tunnel_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if is_external_guest(&headers) {
+async fn get_tunnel_status(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
+    if is_guest {
         return (StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
     }
 
@@ -1943,10 +2490,10 @@ async fn get_tunnel_status(State(state): State<AppState>, headers: HeaderMap) ->
 
 async fn get_tunnel_restart(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<TunnelQuery>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return (StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
     }
 
@@ -1964,8 +2511,10 @@ async fn get_tunnel_restart(
 // System & updates
 // ---------------------------------------------------------------------------
 
-async fn get_system_heartbeat(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let is_guest = is_external_guest(&headers);
+async fn get_system_heartbeat(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
     if !is_guest {
         state.runtime.update_heartbeat();
     }
@@ -1984,8 +2533,11 @@ async fn get_system_heartbeat(State(state): State<AppState>, headers: HeaderMap)
     .into_response()
 }
 
-async fn post_system_goodbye(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if is_external_guest(&headers) {
+async fn post_system_goodbye(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
+    if is_guest {
         return Json(json!({ "status": "guest_bye" })).into_response();
     }
 
@@ -2014,17 +2566,17 @@ async fn serve_preview(State(state): State<AppState>) -> Response {
 
 async fn post_system_popout_preview(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<PopoutPreviewBody>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
     }
     let name = body.name.unwrap_or_default();
     let file = body.file.unwrap_or_else(|| "main.tex".to_string());
     let theme = body.theme.unwrap_or_else(|| "fox".to_string());
     let url = format!(
-        "http://localhost:{}/preview.html?name={}&file={}&theme={}",
+        "http://127.0.0.1:{}/preview.html?name={}&file={}&theme={}",
         state.runtime.port,
         percent_encode(name.trim()),
         percent_encode(file.trim()),
@@ -2034,8 +2586,10 @@ async fn post_system_popout_preview(
     Json(json!({ "success": true, "opened_native": opened, "url": url })).into_response()
 }
 
-async fn post_system_close_preview(headers: HeaderMap) -> Response {
-    if is_external_guest(&headers) {
+async fn post_system_close_preview(
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
+    if is_guest {
         return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
     }
     let closed = crate::window::close_preview_window();
@@ -2050,20 +2604,28 @@ struct PopoutPreviewBody {
 }
 
 async fn get_system_focus(
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+    Extension(PeerAddr(peer)): Extension<PeerAddr>,
     headers: HeaderMap,
     Query(q): Query<FocusQuery>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    // Allow single-instance EXE launch from loopback with no proxy headers to focus window;
+    // only allow changing navigated project when authenticated with host token.
+    if is_guest && !is_loopback_direct(&headers, peer) {
         return (StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
     }
 
-    let project = q
-        .project
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let project = if !is_guest {
+        q.project
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
     let focused = crate::window::focus_native_window(project);
 
-    let mut resp = Json(json!({ "success": true, "app": "NaTexR", "focused": focused })).into_response();
+    let mut resp =
+        Json(json!({ "success": true, "app": "NaTexR", "focused": focused })).into_response();
     resp.headers_mut()
         .insert("X-NaTexR-Instance", HeaderValue::from_static("1"));
     resp
@@ -2076,19 +2638,15 @@ struct OpenBrowserQuery {
 
 async fn get_system_open_browser(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<OpenBrowserQuery>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return (StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
     }
 
     let target = q.path.as_deref().unwrap_or("");
-    let full_url = if target.starts_with('/') && !target.starts_with("//") {
-        format!("http://localhost:{}{}", state.runtime.port, target)
-    } else if is_allowed_local_url(target) || target.starts_with("https://github.com/NachoFari/") {
-        target.to_string()
-    } else {
+    let Some(full_url) = is_allowed_open_browser_url(target, state.runtime.port) else {
         return (StatusCode::FORBIDDEN, "URL externa no permitida").into_response();
     };
 
@@ -2099,13 +2657,22 @@ async fn get_system_open_browser(
     Json(json!({ "success": true })).into_response()
 }
 
-async fn get_system_check_update(State(state): State<AppState>) -> Response {
+async fn get_system_check_update(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
+    if is_guest {
+        return (StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
+    }
     let res = updater::check_github_update(&state.http_client, &state.runtime.paths.base_dir).await;
     Json(res).into_response()
 }
 
-async fn post_system_apply_update(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if is_external_guest(&headers) {
+async fn post_system_apply_update(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
+    if is_guest {
         return (StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
     }
 
@@ -2117,9 +2684,9 @@ async fn post_system_apply_update(State(state): State<AppState>, headers: Header
 
 async fn post_system_download_and_install_update(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
     }
 
@@ -2134,8 +2701,11 @@ async fn post_system_download_and_install_update(
     }
 }
 
-async fn get_system_update_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if is_external_guest(&headers) {
+async fn get_system_update_status(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+) -> Response {
+    if is_guest {
         return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
     }
 
@@ -2172,19 +2742,50 @@ fn sanitize_project_folder_name(raw: &str) -> String {
         .to_string()
 }
 
-fn copy_project_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+fn copy_project_dir_recursive(
+    src: &Path,
+    dst: &Path,
+    depth: usize,
+    file_count: &mut usize,
+    total_bytes: &mut u64,
+) -> std::io::Result<()> {
+    if depth > MAX_COPY_DEPTH {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Directorio demasiado profundo para duplicar",
+        ));
+    }
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let fname = entry.file_name();
-        if fname == ".history" {
+        if fname == ".history" || fname == ".git" {
+            continue;
+        }
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
             continue;
         }
         let s = entry.path();
         let d = dst.join(&fname);
-        if s.is_dir() {
-            copy_project_dir_recursive(&s, &d)?;
-        } else if s.is_file() {
+        if ft.is_dir() {
+            copy_project_dir_recursive(&s, &d, depth + 1, file_count, total_bytes)?;
+        } else if ft.is_file() {
+            *file_count += 1;
+            if *file_count > MAX_COPY_FILES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Demasiados archivos en el proyecto a duplicar",
+                ));
+            }
+            let len = entry.metadata()?.len();
+            *total_bytes = total_bytes.saturating_add(len);
+            if *total_bytes > MAX_COPY_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "El proyecto excede el límite máximo para duplicar (500 MB)",
+                ));
+            }
             fs::copy(&s, &d)?;
         }
     }
@@ -2193,10 +2794,10 @@ fn copy_project_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
 
 async fn get_project_path(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<ProjectNameQuery>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
     }
     let proj = q.name.as_deref().unwrap_or("").trim();
@@ -2220,10 +2821,10 @@ async fn get_project_path(
 
 async fn post_project_open_folder(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<ProjectNameBody>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
     }
     let proj = body.name.trim();
@@ -2255,10 +2856,10 @@ async fn post_project_open_folder(
 
 async fn post_project_rename(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<RenameProjectBody>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return json_err_status(StatusCode::FORBIDDEN, "Invitados no pueden renombrar proyectos")
             .into_response();
     }
@@ -2266,6 +2867,17 @@ async fn post_project_rename(
     let new_name = sanitize_project_folder_name(&body.new_name);
     if old_name.is_empty() || new_name.is_empty() {
         return json_err_status(StatusCode::BAD_REQUEST, "Nombre de proyecto inválido").into_response();
+    }
+    if new_name.chars().count() > MAX_PROJECT_NAME_CHARS {
+        return json_err_status(
+            StatusCode::BAD_REQUEST,
+            "Nombre de proyecto demasiado largo (máx. 120 caracteres)",
+        )
+        .into_response();
+    }
+    if is_windows_reserved_name(&new_name) {
+        return json_err_status(StatusCode::BAD_REQUEST, "Nombre de proyecto reservado")
+            .into_response();
     }
     let (old_dir, _) = match resolve_safe_project_path(&state.runtime.paths.projects_dir, old_name, None) {
         Ok(res) => res,
@@ -2281,13 +2893,32 @@ async fn post_project_rename(
     if old_name == new_name {
         return Json(json!({ "success": true, "name": new_name })).into_response();
     }
-    if new_dir.exists() {
+
+    let is_case_only = old_name.eq_ignore_ascii_case(&new_name);
+    if !is_case_only && new_dir.exists() {
         return json_err_status(StatusCode::CONFLICT, "Ya existe un proyecto con ese nombre")
             .into_response();
     }
-    if let Err(err) = fs::rename(&old_dir, &new_dir) {
+
+    if is_case_only {
+        let mut temp_name = format!(".natex_rename_tmp_{}", std::process::id());
+        let mut counter = 0usize;
+        while state.runtime.paths.projects_dir.join(&temp_name).exists() {
+            counter += 1;
+            temp_name = format!(".natex_rename_tmp_{}_{}", std::process::id(), counter);
+        }
+        let temp_dir = state.runtime.paths.projects_dir.join(&temp_name);
+        if let Err(err) = fs::rename(&old_dir, &temp_dir) {
+            return json_err(format!("No se pudo renombrar el proyecto: {err}")).into_response();
+        }
+        if let Err(err) = fs::rename(&temp_dir, &new_dir) {
+            let _ = fs::rename(&temp_dir, &old_dir);
+            return json_err(format!("No se pudo renombrar el proyecto: {err}")).into_response();
+        }
+    } else if let Err(err) = fs::rename(&old_dir, &new_dir) {
         return json_err(format!("No se pudo renombrar el proyecto: {err}")).into_response();
     }
+
     if state.runtime.get_shared_project() == old_name {
         state.runtime.set_shared_project(new_name.clone());
     }
@@ -2296,10 +2927,10 @@ async fn post_project_rename(
 
 async fn post_project_duplicate(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<ProjectNameBody>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return json_err_status(StatusCode::FORBIDDEN, "Invitados no pueden duplicar proyectos")
             .into_response();
     }
@@ -2315,14 +2946,31 @@ async fn post_project_duplicate(
         return json_err_status(StatusCode::NOT_FOUND, "Proyecto no encontrado").into_response();
     }
 
-    let mut copy_name = format!("{proj}_copia");
+    let base_prefix: String = proj.chars().take(100).collect();
+    let mut copy_name = format!("{base_prefix}_copia");
     let mut counter = 2usize;
-    while state.runtime.paths.projects_dir.join(&copy_name).exists() {
-        copy_name = format!("{proj}_copia_{counter}");
+    let dst_dir = loop {
+        let Ok((candidate_dir, _)) =
+            resolve_safe_project_path(&state.runtime.paths.projects_dir, &copy_name, None)
+        else {
+            return json_err_status(StatusCode::BAD_REQUEST, "Nombre de copia inválido");
+        };
+        if !candidate_dir.exists() {
+            break candidate_dir;
+        }
+        copy_name = format!("{base_prefix}_copia_{counter}");
         counter += 1;
-    }
-    let dst_dir = state.runtime.paths.projects_dir.join(&copy_name);
-    if let Err(err) = copy_project_dir_recursive(&src_dir, &dst_dir) {
+        if counter > 10_000 {
+            return json_err("No se pudo generar un nombre único para la copia").into_response();
+        }
+    };
+
+    let mut file_count = 0usize;
+    let mut total_bytes = 0u64;
+    if let Err(err) =
+        copy_project_dir_recursive(&src_dir, &dst_dir, 0, &mut file_count, &mut total_bytes)
+    {
+        let _ = fs::remove_dir_all(&dst_dir);
         return json_err(format!("No se pudo duplicar el proyecto: {err}")).into_response();
     }
     Json(json!({ "success": true, "name": copy_name })).into_response()
@@ -2330,10 +2978,10 @@ async fn post_project_duplicate(
 
 async fn post_project_delete(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Json(body): Json<ProjectNameBody>,
 ) -> Response {
-    if is_external_guest(&headers) {
+    if is_guest {
         return json_err_status(StatusCode::FORBIDDEN, "Invitados no pueden eliminar proyectos")
             .into_response();
     }
@@ -2357,6 +3005,296 @@ async fn post_project_delete(
     Json(json!({ "success": true })).into_response()
 }
 
+// -------------------------------------------------------------------------
+// Home Dashboard Virtual Folders & Subfolders (host-only)
+// -------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct FolderPathBody {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct RenameFolderBody {
+    path: String,
+    new_name: String,
+}
+
+#[derive(Deserialize)]
+struct MoveProjectFolderBody {
+    name: String,
+    folder: String,
+}
+
+fn normalize_virtual_folder_path(raw: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut total_chars = 0usize;
+    for seg in raw.replace('\\', "/").split('/') {
+        if parts.len() >= MAX_VIRTUAL_FOLDER_DEPTH {
+            break;
+        }
+        let s = seg.trim();
+        if s.is_empty() || s == "." || s == ".." {
+            continue;
+        }
+        // Keep clean display characters while avoiding control chars
+        let cleaned: String = s
+            .chars()
+            .filter(|c| {
+                !c.is_control()
+                    && *c != ':'
+                    && *c != '*'
+                    && *c != '?'
+                    && *c != '"'
+                    && *c != '<'
+                    && *c != '>'
+                    && *c != '|'
+            })
+            .collect();
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let seg_chars = trimmed.chars().count();
+        let added = seg_chars + usize::from(!parts.is_empty());
+        if total_chars + added > MAX_VIRTUAL_FOLDER_CHARS {
+            break;
+        }
+        total_chars += added;
+        parts.push(trimmed.to_string());
+    }
+    parts.join("/")
+}
+
+fn expand_folder_ancestors(path: &str, out: &mut std::collections::BTreeSet<String>) {
+    let norm = normalize_virtual_folder_path(path);
+    if norm.is_empty() {
+        return;
+    }
+    let mut acc = String::new();
+    for seg in norm.split('/') {
+        if !acc.is_empty() {
+            acc.push('/');
+        }
+        acc.push_str(seg);
+        out.insert(acc.clone());
+    }
+}
+
+fn collect_all_project_folders(
+    state: &AppState,
+    details: &[natex_core::ProjectDetails],
+) -> Vec<String> {
+    let mut set = std::collections::BTreeSet::new();
+    if let Ok(cfg) = state.runtime.config.read() {
+        for f in &cfg.project_folders {
+            expand_folder_ancestors(f, &mut set);
+        }
+    }
+    for d in details {
+        expand_folder_ancestors(&d.folder, &mut set);
+    }
+    set.into_iter().collect()
+}
+
+fn replace_folder_prefix(current: &str, old_prefix: &str, new_prefix: &str) -> Option<String> {
+    if current == old_prefix {
+        Some(new_prefix.to_string())
+    } else if let Some(rest) = current.strip_prefix(&format!("{old_prefix}/")) {
+        if new_prefix.is_empty() {
+            Some(rest.to_string())
+        } else {
+            Some(format!("{new_prefix}/{rest}"))
+        }
+    } else {
+        None
+    }
+}
+
+fn save_runtime_config(state: &AppState) {
+    if let Ok(cfg) = state.runtime.config.read() {
+        let _ = natex_core::save_config(&state.runtime.paths.config_file, &cfg);
+    }
+}
+
+async fn post_folder_create(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+    Json(body): Json<FolderPathBody>,
+) -> Response {
+    if is_guest {
+        return json_err_status(StatusCode::FORBIDDEN, "Invitados no pueden crear carpetas")
+            .into_response();
+    }
+    let norm = normalize_virtual_folder_path(&body.path);
+    if norm.is_empty() {
+        return json_err_status(StatusCode::BAD_REQUEST, "Nombre de carpeta inválido").into_response();
+    }
+
+    let mut folders_set = std::collections::BTreeSet::new();
+    if let Ok(mut cfg) = state.runtime.config.write() {
+        for existing in &cfg.project_folders {
+            expand_folder_ancestors(existing, &mut folders_set);
+        }
+        expand_folder_ancestors(&norm, &mut folders_set);
+        cfg.project_folders = folders_set.iter().cloned().collect();
+    }
+    save_runtime_config(&state);
+
+    let details = list_projects_details(&state.runtime.paths.projects_dir).unwrap_or_default();
+    let folders = collect_all_project_folders(&state, &details);
+    Json(json!({ "success": true, "path": norm, "folders": folders })).into_response()
+}
+
+async fn post_folder_rename(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+    Json(body): Json<RenameFolderBody>,
+) -> Response {
+    if is_guest {
+        return json_err_status(StatusCode::FORBIDDEN, "Invitados no pueden renombrar carpetas")
+            .into_response();
+    }
+    let old_path = normalize_virtual_folder_path(&body.path);
+    let new_seg = normalize_virtual_folder_path(&body.new_name)
+        .replace('/', " ");
+    let new_seg = new_seg.trim();
+    if old_path.is_empty() || new_seg.is_empty() {
+        return json_err_status(StatusCode::BAD_REQUEST, "Nombre de carpeta inválido").into_response();
+    }
+    let parent = old_path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+    let new_path = if parent.is_empty() {
+        new_seg.to_string()
+    } else {
+        format!("{parent}/{new_seg}")
+    };
+    if new_path == old_path {
+        let details = list_projects_details(&state.runtime.paths.projects_dir).unwrap_or_default();
+        let folders = collect_all_project_folders(&state, &details);
+        return Json(json!({ "success": true, "path": new_path, "folders": folders })).into_response();
+    }
+
+    // Update config.project_folders
+    let mut folders_set = std::collections::BTreeSet::new();
+    if let Ok(mut cfg) = state.runtime.config.write() {
+        for f in &cfg.project_folders {
+            let norm_f = normalize_virtual_folder_path(f);
+            let updated = replace_folder_prefix(&norm_f, &old_path, &new_path).unwrap_or(norm_f);
+            expand_folder_ancestors(&updated, &mut folders_set);
+        }
+        expand_folder_ancestors(&new_path, &mut folders_set);
+        cfg.project_folders = folders_set.into_iter().collect();
+    }
+    save_runtime_config(&state);
+
+    // Update matching projects' .natex.json
+    let proj_names = list_projects(&state.runtime.paths.projects_dir).unwrap_or_default();
+    for pname in proj_names {
+        let pdir = state.runtime.paths.projects_dir.join(&pname);
+        let mut meta = ProjectMeta::load(&pdir);
+        let norm_f = normalize_virtual_folder_path(&meta.folder);
+        if let Some(updated) = replace_folder_prefix(&norm_f, &old_path, &new_path) {
+            meta.folder = updated;
+            let _ = meta.save(&pdir);
+        }
+    }
+
+    let details = list_projects_details(&state.runtime.paths.projects_dir).unwrap_or_default();
+    let folders = collect_all_project_folders(&state, &details);
+    Json(json!({ "success": true, "path": new_path, "folders": folders })).into_response()
+}
+
+async fn post_folder_delete(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+    Json(body): Json<FolderPathBody>,
+) -> Response {
+    if is_guest {
+        return json_err_status(StatusCode::FORBIDDEN, "Invitados no pueden eliminar carpetas")
+            .into_response();
+    }
+    let old_path = normalize_virtual_folder_path(&body.path);
+    if old_path.is_empty() {
+        return json_err_status(StatusCode::BAD_REQUEST, "Ruta de carpeta inválida").into_response();
+    }
+    let parent = old_path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+
+    // Move projects & child folders safely up to parent (never deletes user files!)
+    let mut folders_set = std::collections::BTreeSet::new();
+    if let Ok(mut cfg) = state.runtime.config.write() {
+        for f in &cfg.project_folders {
+            let norm_f = normalize_virtual_folder_path(f);
+            if norm_f == old_path {
+                continue;
+            }
+            let updated = replace_folder_prefix(&norm_f, &old_path, parent).unwrap_or(norm_f);
+            expand_folder_ancestors(&updated, &mut folders_set);
+        }
+        cfg.project_folders = folders_set.into_iter().collect();
+    }
+    save_runtime_config(&state);
+
+    let proj_names = list_projects(&state.runtime.paths.projects_dir).unwrap_or_default();
+    for pname in proj_names {
+        let pdir = state.runtime.paths.projects_dir.join(&pname);
+        let mut meta = ProjectMeta::load(&pdir);
+        let norm_f = normalize_virtual_folder_path(&meta.folder);
+        if let Some(updated) = replace_folder_prefix(&norm_f, &old_path, parent) {
+            meta.folder = updated;
+            let _ = meta.save(&pdir);
+        }
+    }
+
+    let details = list_projects_details(&state.runtime.paths.projects_dir).unwrap_or_default();
+    let folders = collect_all_project_folders(&state, &details);
+    Json(json!({ "success": true, "parent": parent, "folders": folders })).into_response()
+}
+
+async fn post_project_move_folder(
+    State(state): State<AppState>,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
+    Json(body): Json<MoveProjectFolderBody>,
+) -> Response {
+    if is_guest {
+        return json_err_status(StatusCode::FORBIDDEN, "Invitados no pueden mover proyectos")
+            .into_response();
+    }
+    let proj = body.name.trim();
+    if proj.is_empty() {
+        return json_err_status(StatusCode::BAD_REQUEST, "Nombre de proyecto vacío").into_response();
+    }
+    let (proj_dir, _) = match resolve_safe_project_path(&state.runtime.paths.projects_dir, proj, None) {
+        Ok(res) => res,
+        Err(err) => return json_err_status(status_for_core_error(&err), err.to_string()).into_response(),
+    };
+    if !proj_dir.is_dir() {
+        return json_err_status(StatusCode::NOT_FOUND, "Proyecto no encontrado").into_response();
+    }
+
+    let target_folder = normalize_virtual_folder_path(&body.folder);
+    let mut meta = ProjectMeta::load(&proj_dir);
+    meta.folder = target_folder.clone();
+    if let Err(err) = meta.save(&proj_dir) {
+        return json_err(format!("No se pudo guardar .natex.json: {err}")).into_response();
+    }
+
+    if !target_folder.is_empty() {
+        let mut folders_set = std::collections::BTreeSet::new();
+        if let Ok(mut cfg) = state.runtime.config.write() {
+            for f in &cfg.project_folders {
+                expand_folder_ancestors(f, &mut folders_set);
+            }
+            expand_folder_ancestors(&target_folder, &mut folders_set);
+            cfg.project_folders = folders_set.into_iter().collect();
+        }
+        save_runtime_config(&state);
+    }
+
+    let details = list_projects_details(&state.runtime.paths.projects_dir).unwrap_or_default();
+    let folders = collect_all_project_folders(&state, &details);
+    Json(json!({ "success": true, "folder": target_folder, "folders": folders })).into_response()
+}
+
 // ---------------------------------------------------------------------------
 // Global Project Search & Multi-File Outline
 // ---------------------------------------------------------------------------
@@ -2366,6 +3304,8 @@ const SEARCH_MAX_MATCHES: usize = 200;
 const SEARCH_MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const SEARCH_MAX_LINE_CHARS: usize = 220;
 const OUTLINE_MAX_DEPTH: usize = 8;
+const OUTLINE_MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
+const OUTLINE_MAX_ITEMS: usize = 2000;
 
 #[derive(Deserialize)]
 struct ProjectSearchQuery {
@@ -2392,13 +3332,12 @@ fn trim_chars(s: &str, max_chars: usize) -> String {
     }
 }
 
-fn find_match_char_col(line: &str, needle: &str, case_sensitive: bool) -> Option<usize> {
+fn find_match_char_col(line: &str, needle: &str, lower_needle: &str, case_sensitive: bool) -> Option<usize> {
     if case_sensitive {
         line.find(needle).map(|byte_idx| line[..byte_idx].chars().count() + 1)
     } else {
-        let lower_needle = needle.to_lowercase();
         let lower_line = line.to_lowercase();
-        let byte_idx = lower_line.find(&lower_needle)?;
+        let byte_idx = lower_line.find(lower_needle)?;
         Some(lower_line[..byte_idx].chars().count() + 1)
     }
 }
@@ -2416,20 +3355,26 @@ fn search_project_files(
         return (matches, total, truncated);
     }
 
+    let lower_query = if case_sensitive {
+        String::new()
+    } else {
+        query.to_lowercase()
+    };
+
     let walker = WalkDir::new(proj_dir)
         .sort_by_file_name()
         .into_iter()
         .filter_entry(|entry| {
-            if entry.file_type().is_dir() {
+            if entry.depth() > 0 {
                 let name = entry.file_name().to_string_lossy();
-                if name == ".history" {
+                if name.starts_with('.') {
                     return false;
                 }
             }
             true
         });
 
-    for entry in walker.filter_map(|e| e.ok()) {
+    'outer: for entry in walker.filter_map(|e| e.ok()) {
         if !entry.file_type().is_file() {
             continue;
         }
@@ -2457,7 +3402,7 @@ fn search_project_files(
             .replace('\\', "/");
 
         for (idx, line) in content.lines().enumerate() {
-            if let Some(col) = find_match_char_col(line, query, case_sensitive) {
+            if let Some(col) = find_match_char_col(line, query, &lower_query, case_sensitive) {
                 total += 1;
                 if matches.len() < SEARCH_MAX_MATCHES {
                     matches.push(SearchMatch {
@@ -2469,11 +3414,11 @@ fn search_project_files(
                 } else {
                     truncated = true;
                 }
+                if total >= 10_000 {
+                    truncated = true;
+                    break 'outer;
+                }
             }
-        }
-        if total >= 10_000 {
-            truncated = true;
-            break;
         }
     }
 
@@ -2482,10 +3427,9 @@ fn search_project_files(
 
 async fn get_project_search(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<ProjectSearchQuery>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = q
         .name
         .filter(|s| !s.trim().is_empty())
@@ -2505,6 +3449,12 @@ async fn get_project_search(
             "matches": []
         }))
         .into_response();
+    }
+    if query.chars().count() > MAX_SEARCH_QUERY_CHARS {
+        return json_err_status(
+            StatusCode::BAD_REQUEST,
+            "Consulta de búsqueda demasiado larga (máx. 200 caracteres)",
+        );
     }
 
     let case_sensitive = matches!(q.case.as_deref(), Some("1") | Some("true"));
@@ -2655,6 +3605,157 @@ fn resolve_include_file(
     None
 }
 
+fn typst_heading_eq_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^(=+)\s+(.+)$").expect("valid typst heading regex"))
+}
+
+fn typst_heading_fn_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^#heading\s*(?:\(([^)]*)\))?\s*\[([^\]]+)\]").expect("valid #heading regex")
+    })
+}
+
+fn typst_level_opt_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\blevel\s*:\s*(\d+)").expect("valid level regex"))
+}
+
+fn typst_include_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"#include\s+["']([^"']+)["']"#).expect("valid #include regex"))
+}
+
+fn latex_section_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\\(part|chapter|section|subsection|subsubsection)\b")
+            .expect("valid latex section regex")
+    })
+}
+
+fn latex_include_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\\(?:input|include)\s*\{([^}]+)\}").expect("valid latex include regex")
+    })
+}
+
+fn latex_begin_verbatim_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\\begin\{(verbatim\*?|lstlisting|minted|comment)\}")
+            .expect("valid latex begin verbatim regex")
+    })
+}
+
+/// Strips inline `\verb<delim>...<delim>`, `\verb*<delim>...<delim>`, and `\texttt{...}`
+/// from a LaTeX line (after comment stripping) so literal examples never pollute the outline.
+fn strip_tex_verb_and_texttt(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    let mut idx = 0usize;
+
+    while idx < chars.len() {
+        let (byte_pos, ch) = chars[idx];
+        if ch == '\\' {
+            let rest = &line[byte_pos..];
+            // Check \verb / \verb*
+            if let Some(after_verb) = rest.strip_prefix("\\verb") {
+                let mut verb_len = 5usize; // "\verb"
+                let mut after = after_verb;
+                if let Some(after_star) = after.strip_prefix('*') {
+                    verb_len += 1;
+                    after = after_star;
+                }
+                if let Some(delim) = after.chars().next() {
+                    if !delim.is_ascii_alphabetic() {
+                        // Consume \verb[*]<delim>...<delim>
+                        let start_idx = idx + verb_len;
+                        let mut end_idx = start_idx + 1;
+                        while end_idx < chars.len() && chars[end_idx].1 != delim {
+                            end_idx += 1;
+                        }
+                        if end_idx < chars.len() {
+                            end_idx += 1; // consume closing delim
+                        }
+                        out.push(' ');
+                        idx = end_idx;
+                        continue;
+                    }
+                }
+            }
+            // Check \texttt{...}
+            if let Some(after_tt) = rest.strip_prefix("\\texttt") {
+                let next_ch = after_tt.chars().next();
+                if !next_ch.is_some_and(|c| c.is_ascii_alphabetic()) {
+                    let mut scan = idx + 7; // "\texttt"
+                    while scan < chars.len() && chars[scan].1.is_ascii_whitespace() {
+                        scan += 1;
+                    }
+                    if scan < chars.len() && chars[scan].1 == '{' {
+                        let mut depth = 1usize;
+                        scan += 1;
+                        while scan < chars.len() && depth > 0 {
+                            match chars[scan].1 {
+                                '\\' if scan + 1 < chars.len() => {
+                                    scan += 2;
+                                    continue;
+                                }
+                                '{' => depth += 1,
+                                '}' => depth -= 1,
+                                _ => {}
+                            }
+                            scan += 1;
+                        }
+                        out.push(' ');
+                        idx = scan;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(ch);
+        idx += 1;
+    }
+
+    out
+}
+
+/// Strips `verbatim`, `verbatim*`, `lstlisting`, `minted`, and `comment` environment spans
+/// across lines, tracking active environment state in `in_verbatim_env`.
+fn strip_tex_verbatim_env_line(line: &str, in_verbatim_env: &mut Option<String>) -> String {
+    let begin_re = latex_begin_verbatim_re();
+    let mut current = line;
+    let mut out = String::new();
+
+    loop {
+        if let Some(active) = in_verbatim_env.clone() {
+            let end_marker = format!("\\end{{{active}}}");
+            if let Some(pos) = current.find(&end_marker) {
+                current = &current[pos + end_marker.len()..];
+                *in_verbatim_env = None;
+                out.push(' ');
+                continue;
+            }
+            return out;
+        }
+
+        if let Some(caps) = begin_re.captures(current) {
+            let m = caps.get(0).unwrap();
+            let env_name = caps[1].to_string();
+            out.push_str(&current[..m.start()]);
+            current = &current[m.end()..];
+            *in_verbatim_env = Some(env_name);
+            continue;
+        }
+
+        out.push_str(current);
+        return out;
+    }
+}
+
 fn parse_typst_outline_file(
     proj_dir: &Path,
     rel_file: &str,
@@ -2662,7 +3763,7 @@ fn parse_typst_outline_file(
     depth: usize,
     items: &mut Vec<OutlineItem>,
 ) {
-    if depth > OUTLINE_MAX_DEPTH {
+    if depth > OUTLINE_MAX_DEPTH || items.len() >= OUTLINE_MAX_ITEMS {
         return;
     }
     let full_path = proj_dir.join(rel_file);
@@ -2675,6 +3776,12 @@ fn parse_typst_outline_file(
     if !canon.starts_with(&canon_proj) || !canon.is_file() {
         return;
     }
+    if fs::metadata(&canon)
+        .map(|m| m.len() > OUTLINE_MAX_FILE_BYTES)
+        .unwrap_or(true)
+    {
+        return;
+    }
     if !visited.insert(canon.clone()) {
         return;
     }
@@ -2682,17 +3789,19 @@ fn parse_typst_outline_file(
     let Ok(content) = fs::read_to_string(&canon) else {
         return;
     };
-    let heading_eq_re = Regex::new(r"^(=+)\s+(.+)$").expect("valid typst heading regex");
-    let heading_fn_re =
-        Regex::new(r"^#heading\s*(?:\(([^)]*)\))?\s*\[([^\]]+)\]").expect("valid #heading regex");
-    let level_opt_re = Regex::new(r"\blevel\s*:\s*(\d+)").expect("valid level regex");
-    let include_re = Regex::new(r#"#include\s+["']([^"']+)["']"#).expect("valid #include regex");
+    let heading_eq_re = typst_heading_eq_re();
+    let heading_fn_re = typst_heading_fn_re();
+    let level_opt_re = typst_level_opt_re();
+    let include_re = typst_include_re();
 
     let cur_parent = canon.parent().unwrap_or(proj_dir);
     let mut in_code_block = false;
     let mut in_block_comment = false;
 
     for (idx, raw_line) in content.lines().enumerate() {
+        if items.len() >= OUTLINE_MAX_ITEMS {
+            break;
+        }
         if !in_block_comment && raw_line.trim_start().starts_with("```") {
             in_code_block = !in_code_block;
             continue;
@@ -2737,6 +3846,9 @@ fn parse_typst_outline_file(
         }
 
         for caps in include_re.captures_iter(trimmed) {
+            if items.len() >= OUTLINE_MAX_ITEMS {
+                break;
+            }
             let raw_inc = &caps[1];
             if let Some((_, inc_rel)) = resolve_include_file(proj_dir, &[cur_parent], raw_inc, "typ")
             {
@@ -2826,7 +3938,7 @@ fn parse_latex_outline_file(
     depth: usize,
     items: &mut Vec<OutlineItem>,
 ) {
-    if depth > OUTLINE_MAX_DEPTH {
+    if depth > OUTLINE_MAX_DEPTH || items.len() >= OUTLINE_MAX_ITEMS {
         return;
     }
     let full_path = proj_dir.join(rel_file);
@@ -2839,6 +3951,12 @@ fn parse_latex_outline_file(
     if !canon.starts_with(&canon_proj) || !canon.is_file() {
         return;
     }
+    if fs::metadata(&canon)
+        .map(|m| m.len() > OUTLINE_MAX_FILE_BYTES)
+        .unwrap_or(true)
+    {
+        return;
+    }
     if !visited.insert(canon.clone()) {
         return;
     }
@@ -2846,21 +3964,36 @@ fn parse_latex_outline_file(
     let Ok(content) = fs::read_to_string(&canon) else {
         return;
     };
-    let sec_re = Regex::new(r"\\(part|chapter|section|subsection|subsubsection)\b")
-        .expect("valid latex section regex");
-    let inc_re = Regex::new(r"\\(?:input|include)\s*\{([^}]+)\}").expect("valid latex include regex");
+    let sec_re = latex_section_re();
+    let inc_re = latex_include_re();
     let cur_parent = canon.parent().unwrap_or(proj_dir);
+    let mut in_verbatim_env: Option<String> = None;
 
     for (idx, raw_line) in content.lines().enumerate() {
-        let line = strip_tex_line_comment(raw_line);
+        if items.len() >= OUTLINE_MAX_ITEMS {
+            break;
+        }
+        let no_comment = if in_verbatim_env.is_some() {
+            raw_line
+        } else {
+            strip_tex_line_comment(raw_line)
+        };
+        let no_env = strip_tex_verbatim_env_line(no_comment, &mut in_verbatim_env);
+        if no_env.trim().is_empty() {
+            continue;
+        }
+        let line = strip_tex_verb_and_texttt(&no_env);
         if line.trim().is_empty() {
             continue;
         }
 
-        for mat in sec_re.captures_iter(line) {
+        for mat in sec_re.captures_iter(&line) {
+            if items.len() >= OUTLINE_MAX_ITEMS {
+                break;
+            }
             let full_match = mat.get(0).unwrap();
             let cmd = &mat[1];
-            if let Some(title) = extract_tex_command_brace_arg(line, full_match.end()) {
+            if let Some(title) = extract_tex_command_brace_arg(&line, full_match.end()) {
                 if !title.is_empty() {
                     let level = match cmd {
                         "part" => 0,
@@ -2881,7 +4014,10 @@ fn parse_latex_outline_file(
             }
         }
 
-        for caps in inc_re.captures_iter(line) {
+        for caps in inc_re.captures_iter(&line) {
+            if items.len() >= OUTLINE_MAX_ITEMS {
+                break;
+            }
             let raw_inc = &caps[1];
             let bases: Vec<&Path> = if root_parent == cur_parent {
                 vec![root_parent]
@@ -2962,10 +4098,9 @@ fn determine_outline_root(proj_dir: &Path, requested_file: Option<&str>) -> Stri
 
 async fn get_project_outline(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(IsGuest(is_guest)): Extension<IsGuest>,
     Query(q): Query<ProjectOutlineQuery>,
 ) -> Response {
-    let is_guest = is_external_guest(&headers);
     let proj = q
         .name
         .filter(|s| !s.trim().is_empty())
@@ -2983,9 +4118,22 @@ async fn get_project_outline(
         return json_err_status(StatusCode::NOT_FOUND, "Proyecto no encontrado").into_response();
     }
 
-    let req_file = q.file.clone();
+    let req_file = q.file.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if let Some(f) = req_file {
+        if is_hidden_project_meta_path(f) {
+            return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado al archivo")
+                .into_response();
+        }
+        if let Err(err) =
+            resolve_safe_project_path(&state.runtime.paths.projects_dir, &proj, Some(f))
+        {
+            return json_err_status(status_for_core_error(&err), err.to_string()).into_response();
+        }
+    }
+
+    let req_file_owned = req_file.map(str::to_string);
     let (root_file, items) = tokio::task::spawn_blocking(move || {
-        let root = determine_outline_root(&proj_dir, req_file.as_deref());
+        let root = determine_outline_root(&proj_dir, req_file_owned.as_deref());
         let parsed = if root.to_ascii_lowercase().ends_with(".typ") {
             parse_typst_outline(&proj_dir, &root)
         } else {
@@ -3107,6 +4255,51 @@ mod tests {
                 (4, "subsubsection", "Deep", "chapters/ch1.tex"),
                 (2, "section", "Conclusion", "main.tex"),
             ]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_latex_outline_ignores_verbatim_and_verb() {
+        let dir = make_temp_dir("latex_outline_verbatim");
+        fs::write(
+            dir.join("main.tex"),
+            r#"
+\documentclass{article}
+\begin{document}
+\section{Real One}
+Inline \verb|\section{Fake Verb}| and \verb*+\subsection{Fake Verb Star}+ here.
+Monospace \texttt{\section{Fake Texttt}} here.
+\begin{verbatim}
+\section{Fake Verbatim}
+\end{verbatim}
+\begin{verbatim*}
+\subsection{Fake Verbatim Star}
+\end{verbatim*}
+\begin{lstlisting}
+\subsubsection{Fake Listing}
+\end{lstlisting}
+\begin{minted}{latex}
+\section{Fake Minted}
+\end{minted}
+\begin{comment}
+\section{Fake Comment Env}
+\end{comment}
+\subsection{Real Two}
+\end{document}
+"#,
+        )
+        .unwrap();
+
+        let items = parse_latex_outline(&dir, "main.tex");
+        let summary: Vec<(usize, &str, &str)> = items
+            .iter()
+            .map(|i| (i.level, i.kind.as_str(), i.title.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![(1, "section", "Real One"), (2, "subsection", "Real Two"),]
         );
 
         let _ = fs::remove_dir_all(&dir);

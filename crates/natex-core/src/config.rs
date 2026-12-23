@@ -1,16 +1,18 @@
 //! Configuration management, application paths, engine metadata, and runtime session state.
 
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::net::{TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
-pub const APP_VERSION: &str = "1.1.0";
+pub const APP_VERSION: &str = "1.2.0";
 pub const GITHUB_REPO: &str = "NachoFari/NaTexR";
 
 #[cfg(windows)]
@@ -98,6 +100,9 @@ pub struct ProjectMeta {
     /// Number of multi-engine probe runs performed in `Auto` mode for this project.
     #[serde(skip_serializing_if = "is_zero_u8")]
     pub auto_probe_count: u8,
+    /// Optional Home dashboard folder path (e.g. `"Universidad/Física"`). Empty string means root.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -114,12 +119,30 @@ impl ProjectMeta {
         let has_main_tex = proj_dir.join("main.tex").is_file();
         let has_main_typ = proj_dir.join("main.typ").is_file();
 
-        if let Ok(raw) = fs::read_to_string(&meta_path) {
-            if let Ok(mut parsed) = serde_json::from_str::<ProjectMeta>(&raw) {
-                if parsed.engine == EngineKind::Latex && has_main_typ && !has_main_tex {
-                    parsed.engine = EngineKind::Typst;
+        if meta_path.exists() {
+            match fs::read_to_string(&meta_path) {
+                Ok(raw) => match serde_json::from_str::<ProjectMeta>(&raw) {
+                    Ok(mut parsed) => {
+                        if parsed.engine == EngineKind::Latex && has_main_typ && !has_main_tex {
+                            parsed.engine = EngineKind::Typst;
+                        }
+                        return parsed;
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            "Failed to parse {}: {err}; backing up to .bak and using defaults",
+                            meta_path.display()
+                        );
+                        backup_corrupt_file(&meta_path);
+                    }
+                },
+                Err(err) => {
+                    tracing::warn!(
+                        "Failed to read {}: {err}; backing up to .bak and using defaults",
+                        meta_path.display()
+                    );
+                    backup_corrupt_file(&meta_path);
                 }
-                return parsed;
             }
         }
 
@@ -135,6 +158,7 @@ impl ProjectMeta {
             tags: Vec::new(),
             auto_resolved_engine: None,
             auto_probe_count: 0,
+            folder: String::new(),
         }
     }
 
@@ -278,6 +302,8 @@ pub struct AppConfig {
     pub feature_prefs: HashMap<String, bool>,
     #[serde(default)]
     pub custom_keybindings: HashMap<String, String>,
+    #[serde(default)]
+    pub project_folders: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -303,6 +329,7 @@ impl Default for AppConfig {
             auto_bibtex_multipass: default_true(),
             feature_prefs: HashMap::new(),
             custom_keybindings: HashMap::new(),
+            project_folders: Vec::new(),
         }
     }
 }
@@ -314,19 +341,259 @@ impl AppConfig {
     }
 }
 
-/// Writes `content` to `path` atomically via a sibling `.tmp` file and rename.
-/// On Windows, falls back to removing the existing target and retrying the rename.
+const DPAPI_PREFIX: &str = "dpapi:";
+
+#[cfg(windows)]
+mod win_dpapi {
+    use core::ffi::c_void;
+    use std::io;
+    use std::slice;
+
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(
+            p_data_in: *const DataBlob,
+            sz_data_descr: *const u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut c_void,
+            p_prompt_struct: *mut c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+
+        fn CryptUnprotectData(
+            p_data_in: *const DataBlob,
+            ppsz_data_descr: *mut *mut u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut c_void,
+            p_prompt_struct: *mut c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(h_mem: *mut c_void) -> *mut c_void;
+    }
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    pub fn protect(plaintext: &[u8]) -> io::Result<Vec<u8>> {
+        let len = u32::try_from(plaintext.len())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Secret too large"))?;
+        let in_blob = DataBlob {
+            cb_data: len,
+            pb_data: plaintext.as_ptr() as *mut u8,
+        };
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        // SAFETY: `in_blob` points to valid memory for the duration of the call, and
+        // `out_blob` is initialized by Windows on success and freed via `LocalFree`.
+        let ok = unsafe {
+            CryptProtectData(
+                &in_blob,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if out_blob.pb_data.is_null() {
+            return Ok(Vec::new());
+        }
+        // SAFETY: `CryptProtectData` succeeded and returned a non-null buffer of `cb_data` bytes.
+        let result = unsafe {
+            let bytes = slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize).to_vec();
+            LocalFree(out_blob.pb_data as *mut c_void);
+            bytes
+        };
+        Ok(result)
+    }
+
+    pub fn unprotect(ciphertext: &[u8]) -> io::Result<Vec<u8>> {
+        let len = u32::try_from(ciphertext.len())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Encrypted secret too large"))?;
+        let in_blob = DataBlob {
+            cb_data: len,
+            pb_data: ciphertext.as_ptr() as *mut u8,
+        };
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        // SAFETY: `in_blob` points to valid memory for the duration of the call, and
+        // `out_blob` is initialized by Windows on success and freed via `LocalFree`.
+        let ok = unsafe {
+            CryptUnprotectData(
+                &in_blob,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if out_blob.pb_data.is_null() {
+            return Ok(Vec::new());
+        }
+        // SAFETY: `CryptUnprotectData` succeeded and returned a non-null buffer of `cb_data` bytes.
+        let result = unsafe {
+            let bytes = slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize).to_vec();
+            LocalFree(out_blob.pb_data as *mut c_void);
+            bytes
+        };
+        Ok(result)
+    }
+}
+
+#[cfg(windows)]
+fn encrypt_secret_field(value: &str) -> std::io::Result<String> {
+    if value.is_empty() || value.starts_with(DPAPI_PREFIX) {
+        return Ok(value.to_string());
+    }
+    let protected = win_dpapi::protect(value.as_bytes()).map_err(|err| {
+        tracing::warn!("DPAPI CryptProtectData failed: {err}");
+        err
+    })?;
+    Ok(format!("{DPAPI_PREFIX}{}", BASE64_STANDARD.encode(protected)))
+}
+
+#[cfg(not(windows))]
+fn encrypt_secret_field(value: &str) -> std::io::Result<String> {
+    Ok(value.to_string())
+}
+
+#[cfg(windows)]
+fn decrypt_secret_field(value: &str) -> String {
+    let Some(b64) = value.strip_prefix(DPAPI_PREFIX) else {
+        // Legacy plaintext key; will be encrypted transparently on next save.
+        return value.to_string();
+    };
+    let decoded = match BASE64_STANDARD.decode(b64) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            tracing::warn!("Failed to base64-decode DPAPI secret: {err}");
+            return String::new();
+        }
+    };
+    match win_dpapi::unprotect(&decoded) {
+        Ok(plain) => match String::from_utf8(plain) {
+            Ok(s) => s,
+            Err(err) => {
+                tracing::warn!("Decrypted DPAPI secret is not valid UTF-8: {err}");
+                String::new()
+            }
+        },
+        Err(err) => {
+            tracing::warn!("DPAPI CryptUnprotectData failed: {err}");
+            String::new()
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn decrypt_secret_field(value: &str) -> String {
+    if value.starts_with(DPAPI_PREFIX) {
+        tracing::warn!("Ignoring Windows DPAPI-protected secret on non-Windows platform");
+        return String::new();
+    }
+    value.to_string()
+}
+
+fn encrypt_config_secrets(cfg: &mut AppConfig) -> std::io::Result<()> {
+    cfg.gemini_api_key = encrypt_secret_field(&cfg.gemini_api_key)?;
+    cfg.openai_api_key = encrypt_secret_field(&cfg.openai_api_key)?;
+    cfg.claude_api_key = encrypt_secret_field(&cfg.claude_api_key)?;
+    cfg.nvidia_api_key = encrypt_secret_field(&cfg.nvidia_api_key)?;
+    cfg.custom_api_key = encrypt_secret_field(&cfg.custom_api_key)?;
+    Ok(())
+}
+
+fn decrypt_config_secrets(cfg: &mut AppConfig) {
+    cfg.gemini_api_key = decrypt_secret_field(&cfg.gemini_api_key);
+    cfg.openai_api_key = decrypt_secret_field(&cfg.openai_api_key);
+    cfg.claude_api_key = decrypt_secret_field(&cfg.claude_api_key);
+    cfg.nvidia_api_key = decrypt_secret_field(&cfg.nvidia_api_key);
+    cfg.custom_api_key = decrypt_secret_field(&cfg.custom_api_key);
+}
+
+fn write_atomic_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+#[cfg(windows)]
+fn atomic_replace_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(
+            lp_existing_file_name: *const u16,
+            lp_new_file_name: *const u16,
+            dw_flags: u32,
+        ) -> i32;
+    }
+
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+
+    let src_wide: Vec<u16> = src.as_os_str().encode_wide().chain(Some(0)).collect();
+    let dst_wide: Vec<u16> = dst.as_os_str().encode_wide().chain(Some(0)).collect();
+
+    // SAFETY: Both pointers are valid null-terminated UTF-16 strings for the duration of the call.
+    let ok = unsafe {
+        MoveFileExW(
+            src_wide.as_ptr(),
+            dst_wide.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Writes `content` to `path` atomically via a unique sibling temp file and atomic replace,
+/// serialized with a process-wide mutex so concurrent saves never race on temp paths.
 pub(crate) fn write_atomic(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let _guard = write_atomic_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)?;
         }
     }
-    let mut tmp_name = path
+    let file_name = path
         .file_name()
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Missing filename"))?
-        .to_os_string();
-    tmp_name.push(".tmp");
+        .to_string_lossy();
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!("{file_name}.tmp.{}.{seq}", std::process::id());
     let tmp_path = path.with_file_name(tmp_name);
 
     if let Err(err) = fs::write(&tmp_path, content) {
@@ -334,24 +601,17 @@ pub(crate) fn write_atomic(path: &Path, content: &[u8]) -> std::io::Result<()> {
         return Err(err);
     }
 
-    match fs::rename(&tmp_path, path) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            #[cfg(windows)]
-            if path.exists() {
-                let _ = fs::remove_file(path);
-                match fs::rename(&tmp_path, path) {
-                    Ok(()) => return Ok(()),
-                    Err(retry_err) => {
-                        let _ = fs::remove_file(&tmp_path);
-                        return Err(retry_err);
-                    }
-                }
-            }
-            let _ = fs::remove_file(&tmp_path);
-            Err(err)
-        }
+    #[cfg(windows)]
+    let replace_res = atomic_replace_file(&tmp_path, path);
+    #[cfg(not(windows))]
+    let replace_res = fs::rename(&tmp_path, path);
+
+    if let Err(err) = replace_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
     }
+
+    Ok(())
 }
 
 fn backup_corrupt_file(path: &Path) {
@@ -376,6 +636,7 @@ pub fn load_config(config_file: &Path) -> AppConfig {
     match fs::read_to_string(config_file) {
         Ok(raw) => match serde_json::from_str::<AppConfig>(&raw) {
             Ok(mut cfg) => {
+                decrypt_config_secrets(&mut cfg);
                 cfg.sanitize();
                 return cfg;
             }
@@ -399,9 +660,11 @@ pub fn load_config(config_file: &Path) -> AppConfig {
 }
 
 /// Saves configuration to `config_file` atomically with pretty indentation.
+/// Non-empty API keys are transparently encrypted with Windows DPAPI on disk.
 pub fn save_config(config_file: &Path, cfg: &AppConfig) -> std::io::Result<()> {
     let mut sanitized = cfg.clone();
     sanitized.sanitize();
+    encrypt_config_secrets(&mut sanitized)?;
     let json = serde_json::to_string_pretty(&sanitized)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     write_atomic(config_file, json.as_bytes())
@@ -494,11 +757,11 @@ impl RuntimeState {
     }
 }
 
-/// Finds an available TCP port starting from `start_port`.
+/// Finds an available TCP port starting from `start_port` on localhost (`127.0.0.1`).
 pub fn find_available_port(start_port: u16, max_attempts: u16) -> u16 {
     for offset in 0..max_attempts {
         let port = start_port.saturating_add(offset);
-        if TcpListener::bind(("0.0.0.0", port)).is_ok() {
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
             return port;
         }
     }

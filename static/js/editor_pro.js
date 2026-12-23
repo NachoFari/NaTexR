@@ -157,12 +157,46 @@
         return (backslashes % 2) === 1;
     }
 
+    function insertTextUndoSafe(editor, start, end, replacement, selStart, selEnd) {
+        if (!editor) return false;
+        const safeStart = typeof start === 'number' ? start : (editor.selectionStart || 0);
+        const safeEnd = typeof end === 'number' ? end : safeStart;
+        const text = replacement === undefined || replacement === null ? '' : String(replacement);
+        const targetSelStart = typeof selStart === 'number' ? selStart : safeStart + text.length;
+        const targetSelEnd = typeof selEnd === 'number' ? selEnd : targetSelStart;
+
+        let inserted = false;
+        try {
+            if (document.activeElement !== editor && typeof editor.focus === 'function') {
+                editor.focus({ preventScroll: true });
+            }
+        } catch (_) {
+            try { editor.focus(); } catch (__) {}
+        }
+
+        try {
+            editor.setSelectionRange(safeStart, safeEnd);
+            inserted = document.execCommand('insertText', false, text);
+        } catch (_) {
+            inserted = false;
+        }
+
+        if (!inserted) {
+            const val = editor.value || '';
+            editor.value = val.substring(0, safeStart) + text + val.substring(safeEnd);
+        }
+
+        try {
+            editor.setSelectionRange(targetSelStart, targetSelEnd);
+        } catch (_) {
+            editor.selectionStart = targetSelStart;
+            editor.selectionEnd = targetSelEnd;
+        }
+        return inserted;
+    }
+
     function applyTextEdit(editor, start, end, replacement, selStart, selEnd) {
-        const before = editor.value.substring(0, start);
-        const after = editor.value.substring(end);
-        editor.value = before + replacement + after;
-        editor.selectionStart = selStart;
-        editor.selectionEnd = selEnd !== undefined ? selEnd : selStart;
+        insertTextUndoSafe(editor, start, end, replacement, selStart, selEnd);
         notifyEditorChanged();
     }
 
@@ -567,7 +601,8 @@
 
         if (matches.length === 0) {
             gsMetaEl.textContent = isEn() ? '0 matches' : '0 coincidencias';
-            gsResultsEl.innerHTML = `<div class="nx-pro-empty">${icon('search', 24)}<span>${isEn() ? `No matches found for "${query}".` : `Sin coincidencias para "${query}".`}</span></div>`;
+            const safeQ = escHtml(query);
+            gsResultsEl.innerHTML = `<div class="nx-pro-empty">${icon('search', 24)}<span>${isEn() ? `No matches found for "${safeQ}".` : `Sin coincidencias para "${safeQ}".`}</span></div>`;
             return;
         }
 
@@ -1068,10 +1103,16 @@
             keyName = e.code.slice(3);
         } else if (e.code && /^Digit[0-9]$/.test(e.code)) {
             keyName = e.code.slice(5);
+        } else if (keyName === ',') {
+            keyName = ',';
+        } else if (/^f\d{1,2}$/i.test(keyName)) {
+            keyName = keyName.toUpperCase();
+        } else if (keyName === 'Esc' || keyName === 'Escape') {
+            keyName = 'Escape';
         } else if (keyName.length === 1) {
             keyName = keyName.toUpperCase();
-        } else if (keyName === 'Esc') {
-            keyName = 'Escape';
+        } else {
+            keyName = keyName.charAt(0).toUpperCase() + keyName.slice(1);
         }
 
         parts.push(keyName);
@@ -1087,13 +1128,14 @@
         let main = '';
         tokens.forEach((tok) => {
             const low = tok.toLowerCase();
-            if (low === 'ctrl' || low === 'control' || low === 'cmd' || low === 'meta') hasCtrl = true;
+            if (low === 'ctrl' || low === 'control' || low === 'cmd' || low === 'meta' || low === 'super') hasCtrl = true;
             else if (low === 'alt' || low === 'option') hasAlt = true;
             else if (low === 'shift') hasShift = true;
             else if (low === 'space' || low === ' ') main = 'Space';
-            else if (low === 'esc') main = 'Escape';
+            else if (low === 'esc' || low === 'escape') main = 'Escape';
+            else if (/^f\d{1,2}$/i.test(tok)) main = tok.toUpperCase();
             else if (tok.length === 1) main = tok.toUpperCase();
-            else main = tok;
+            else main = tok.charAt(0).toUpperCase() + tok.slice(1);
         });
         if (!main) return '';
         const out = [];
@@ -1171,11 +1213,29 @@
         }
     }
 
+    function isUnrelatedInputTarget(target) {
+        if (!target || typeof target !== 'object') return false;
+        const el = target instanceof Element ? target : target.parentElement;
+        if (!el) return false;
+        const tag = (el.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'SELECT') return true;
+        if (tag === 'TEXTAREA' && el.id !== 'codeEditor') return true;
+        if (el.isContentEditable) return true;
+        if (typeof el.closest === 'function' && el.closest('[contenteditable="true"], [contenteditable=""]')) return true;
+        return false;
+    }
+
     function handleGlobalKeydownCapture(e) {
         if (global.__natexRecordingShortcut) return;
 
         const combo = formatKeyCombo(e);
         if (!combo) return;
+
+        // Guard against hijacking typing inside modal inputs / other textareas / selects / contenteditable
+        const isModalSafe = e.key === 'Escape' || combo === 'Escape';
+        if (!isModalSafe && isUnrelatedInputTarget(e.target)) {
+            return;
+        }
 
         // 1. Custom keybindings always take precedence
         const customMap = (global.natexFeaturePrefs && global.natexFeaturePrefs.custom_keybindings) || {};
@@ -1228,15 +1288,18 @@
         init: initEditorPro,
         tryExpandSnippet,
         handleAutoPairKey,
+        insertTextUndoSafe,
         openGlobalSearchModal,
         closeGlobalSearchModal,
         openCommandPalette,
         closeCommandPalette,
         refreshLanguage: refreshEditorProLanguage,
         formatKeyCombo,
+        normalizeComboString,
         runNatexAction
     };
 
+    global.natexInsertTextUndoSafe = insertTextUndoSafe;
     global.initEditorPro = initEditorPro;
     global.openGlobalSearchModal = openGlobalSearchModal;
     global.openCommandPalette = openCommandPalette;

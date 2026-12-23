@@ -717,7 +717,7 @@
 .theme-card-option.active {
     border-color: var(--fox-orange);
     background: color-mix(in srgb, var(--fox-orange) 12%, transparent);
-    color: var(--fox-orange);
+    color: var(--accent-text, var(--fox-orange));
 }
 
 .accent-colors-list {
@@ -834,7 +834,7 @@
 .settings-nav-btn.active {
     background: color-mix(in srgb, var(--fox-orange) 16%, transparent);
     border-color: color-mix(in srgb, var(--fox-orange) 45%, transparent);
-    color: var(--fox-orange);
+    color: var(--accent-text, var(--fox-orange));
     box-shadow: 0 4px 14px color-mix(in srgb, var(--fox-orange) 15%, transparent);
 }
 

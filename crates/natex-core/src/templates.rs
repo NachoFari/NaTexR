@@ -1,10 +1,13 @@
 //! Template listing, application onto projects, and saving user templates.
 
 use crate::config::{AppPaths, EngineKind, ProjectMeta};
-use crate::projects::{copy_dir_contents, resolve_safe_project_path, CoreError};
+use crate::projects::{
+    copy_dir_contents, has_invalid_segment_edge, is_symlink_or_reparse, is_windows_reserved_name,
+    resolve_safe_project_path, CoreError, MAX_SEGMENT_CHARS,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Metadata describing a built-in or user template.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,17 +102,54 @@ pub fn list_templates(paths: &AppPaths, is_guest: bool) -> TemplateList {
     TemplateList { built_in, user }
 }
 
+/// Validates a single-segment template ID or user template name.
+pub(crate) fn validate_template_id(raw: &str) -> Result<String, CoreError> {
+    let tid = raw.trim();
+    if tid.is_empty()
+        || tid.chars().count() > MAX_SEGMENT_CHARS
+        || tid.contains("..")
+        || tid.contains('/')
+        || tid.contains('\\')
+        || tid.contains(':')
+        || tid.contains('\0')
+        || tid.starts_with('.')
+        || tid.starts_with('-')
+        || has_invalid_segment_edge(tid)
+        || is_windows_reserved_name(tid)
+    {
+        return Err(CoreError::InvalidPath(format!("Invalid template ID: '{raw}'")));
+    }
+
+    let mut comps = Path::new(tid).components();
+    match (comps.next(), comps.next()) {
+        (Some(Component::Normal(_)), None) => Ok(tid.to_string()),
+        _ => Err(CoreError::InvalidPath(format!("Invalid template ID: '{raw}'"))),
+    }
+}
+
+fn ensure_contained_template_dir(root: &Path, tid: &str) -> Option<PathBuf> {
+    let candidate = root.join(tid);
+    let meta = fs::symlink_metadata(&candidate).ok()?;
+    if is_symlink_or_reparse(&meta) || !meta.is_dir() {
+        return None;
+    }
+    let canon_root = root.canonicalize().ok()?;
+    let canon_cand = candidate.canonicalize().ok()?;
+    if !canon_cand.starts_with(&canon_root) || canon_cand == canon_root {
+        return None;
+    }
+    Some(candidate)
+}
+
 fn find_template_dir(paths: &AppPaths, template_id: &str) -> Option<(PathBuf, EngineKind)> {
-    let latex_dir = paths.templates_dir.join(template_id);
-    if latex_dir.is_dir() {
+    if let Some(latex_dir) = ensure_contained_template_dir(&paths.templates_dir, template_id) {
         return Some((latex_dir, EngineKind::Latex));
     }
-    let typst_dir = paths.typst_templates_dir.join(template_id);
-    if typst_dir.is_dir() {
+    if let Some(typst_dir) = ensure_contained_template_dir(&paths.typst_templates_dir, template_id)
+    {
         return Some((typst_dir, EngineKind::Typst));
     }
-    let user_dir = paths.user_templates_dir.join(template_id);
-    if user_dir.is_dir() {
+    if let Some(user_dir) = ensure_contained_template_dir(&paths.user_templates_dir, template_id) {
         let engine = ProjectMeta::load(&user_dir).engine;
         return Some((user_dir, engine));
     }
@@ -124,12 +164,16 @@ fn copy_supporting_files(tpl_dir: &Path, proj_dir: &Path, main_file: &str, overw
             continue;
         }
         let s = entry.path();
+        let meta = fs::symlink_metadata(&s)?;
+        if is_symlink_or_reparse(&meta) {
+            continue;
+        }
         let d = proj_dir.join(&fname);
-        if s.is_file() {
+        if meta.is_file() {
             if overwrite || !d.exists() {
                 fs::copy(&s, &d)?;
             }
-        } else if s.is_dir() && fname != ".history" {
+        } else if meta.is_dir() && fname != ".history" && fname != ".git" {
             copy_dir_contents(&s, &d)?;
         }
     }
@@ -145,13 +189,10 @@ pub fn apply_template(
     mode: &str,
     new_filename: Option<&str>,
 ) -> Result<ApplyTemplateResult, CoreError> {
-    let tid = template_id.trim();
-    if tid.is_empty() || tid.contains("..") || tid.contains('/') || tid.contains('\\') {
-        return Err(CoreError::InvalidPath("Invalid template ID".into()));
-    }
+    let tid = validate_template_id(template_id)?;
 
     let (proj_dir, _) = resolve_safe_project_path(&paths.projects_dir, proj_name, None)?;
-    let (tpl_dir, tpl_engine) = find_template_dir(paths, tid)
+    let (tpl_dir, tpl_engine) = find_template_dir(paths, &tid)
         .ok_or_else(|| CoreError::NotFound(format!("Template '{tid}' not found")))?;
 
     let tpl_main_name = tpl_engine.main_file();
@@ -200,9 +241,9 @@ pub fn apply_template(
             counter += 1;
         }
 
-        copy_supporting_files(&tpl_dir, &proj_dir, tpl_main_name, false)?;
         let (_, safe_new_opt) = resolve_safe_project_path(&paths.projects_dir, proj_name, Some(&chosen))?;
         let target_path = safe_new_opt.ok_or_else(|| CoreError::InvalidPath("Invalid target filename".into()))?;
+        copy_supporting_files(&tpl_dir, &proj_dir, tpl_main_name, false)?;
         fs::write(&target_path, &code)?;
         chosen
     } else {
@@ -248,34 +289,50 @@ pub fn apply_template(
 }
 
 /// Saves an existing project as a reusable user template in `user_templates/<name>/`.
+/// Rejects invalid names, traversal attempts, and silent overwrites of existing templates.
 pub fn save_user_template(paths: &AppPaths, proj_name: &str, name: &str) -> Result<(), CoreError> {
     let raw_clean = name.trim().replace(' ', "_");
-    let clean_name = Path::new(&raw_clean)
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-
-    if clean_name.is_empty() || clean_name.contains("..") || clean_name.starts_with('.') {
-        return Err(CoreError::InvalidInput("Template name is required".into()));
-    }
+    let clean_name = validate_template_id(&raw_clean)?;
 
     let (proj_dir, _) = resolve_safe_project_path(&paths.projects_dir, proj_name, None)?;
     if !proj_dir.is_dir() {
         return Err(CoreError::NotFound(format!("Project '{proj_name}' not found")));
     }
 
+    fs::create_dir_all(&paths.user_templates_dir)?;
+    let canon_root = paths.user_templates_dir.canonicalize()?;
     let dest = paths.user_templates_dir.join(&clean_name);
-    fs::create_dir_all(&dest)?;
+
+    if fs::symlink_metadata(&dest).is_ok() {
+        return Err(CoreError::AlreadyExists(format!(
+            "Template '{clean_name}' already exists"
+        )));
+    }
+
+    fs::create_dir(&dest)?;
+    let canon_dest = dest.canonicalize()?;
+    if !canon_dest.starts_with(&canon_root) || canon_dest == canon_root {
+        let _ = fs::remove_dir_all(&dest);
+        return Err(CoreError::InvalidPath(
+            "Template path escapes user templates directory".into(),
+        ));
+    }
 
     for entry in fs::read_dir(&proj_dir)? {
         let entry = entry?;
         let fname = entry.file_name().to_string_lossy().into_owned();
-        if fname.to_lowercase().ends_with(".pdf") || fname == ".history" {
+        if fname.to_lowercase().ends_with(".pdf")
+            || (fname.starts_with('.') && fname != ProjectMeta::META_FILENAME)
+        {
             continue;
         }
         let s = entry.path();
+        let meta = fs::symlink_metadata(&s)?;
+        if is_symlink_or_reparse(&meta) {
+            continue;
+        }
         let d = dest.join(&fname);
-        if s.is_file() {
+        if meta.is_file() {
             fs::copy(&s, &d)?;
         }
     }

@@ -1,19 +1,29 @@
 //! In-memory ZIP export and Base64 ZIP import with Zip Slip protection and root-folder flattening.
 
 use crate::config::{AppPaths, EngineKind, ProjectMeta};
-use crate::projects::{is_ignored_file, resolve_safe_project_path, CoreError};
+use crate::projects::{
+    has_invalid_segment_edge, is_ignored_file, is_symlink_or_reparse, is_windows_reserved_name,
+    resolve_safe_project_path, CoreError, MAX_REL_PATH_CHARS, MAX_SEGMENT_CHARS,
+};
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 use std::sync::OnceLock;
 use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+const MAX_ZIP_ENTRIES: usize = 500;
+const MAX_ZIP_FILE_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES: u64 = 150 * 1024 * 1024;
+const MAX_ZIP_RATIO: u64 = 100;
+const MAX_ZIP_RATIO_THRESHOLD: u64 = 1024 * 1024;
+const MAX_ZIP_EXPORT_BYTES: u64 = 200 * 1024 * 1024;
 
 /// Result returned after importing a `.zip` archive as a new project.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,7 +38,8 @@ fn sanitize_proj_name_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"[^a-zA-Z0-9_\-áéíóúÁÉÍÓÚñÑ ]").expect("valid regex"))
 }
 
-/// Packages a project into an in-memory ZIP archive, excluding dotfiles and auxiliary build files.
+/// Packages a project into an in-memory ZIP archive, excluding dotfiles, symlinks,
+/// and auxiliary build files, with a total export size cap.
 pub fn export_project_zip(projects_dir: &Path, proj_name: &str) -> Result<Vec<u8>, CoreError> {
     let (proj_dir, _) = resolve_safe_project_path(projects_dir, proj_name, None)?;
     if !proj_dir.is_dir() {
@@ -41,20 +52,38 @@ pub fn export_project_zip(projects_dir: &Path, proj_name: &str) -> Result<Vec<u8
     {
         let mut writer = ZipWriter::new(&mut buffer);
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        let mut total_bytes: u64 = 0;
 
-        let walker = WalkDir::new(&proj_dir).into_iter().filter_entry(|entry| {
-            if entry.depth() == 0 {
-                return true;
-            }
-            let name = entry.file_name().to_string_lossy();
-            !is_ignored_file(&name)
-        });
+        let walker = WalkDir::new(&proj_dir)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|entry| {
+                if entry.depth() == 0 {
+                    return true;
+                }
+                if entry.file_type().is_symlink() {
+                    return false;
+                }
+                if let Ok(meta) = fs::symlink_metadata(entry.path()) {
+                    if is_symlink_or_reparse(&meta) {
+                        return false;
+                    }
+                }
+                let name = entry.file_name().to_string_lossy();
+                !is_ignored_file(&name)
+            });
 
         for entry in walker.filter_map(Result::ok) {
             if !entry.file_type().is_file() {
                 continue;
             }
             let full_path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(full_path) else {
+                continue;
+            };
+            if is_symlink_or_reparse(&meta) || !meta.is_file() {
+                continue;
+            }
             let Ok(rel_path) = full_path.strip_prefix(&proj_dir) else {
                 continue;
             };
@@ -63,10 +92,27 @@ pub fn export_project_zip(projects_dir: &Path, proj_name: &str) -> Result<Vec<u8
                 continue;
             }
 
+            let remaining = MAX_ZIP_EXPORT_BYTES.saturating_sub(total_bytes);
+            if meta.len() > remaining {
+                return Err(CoreError::Zip(
+                    "Project exceeds maximum export size (200 MB)".into(),
+                ));
+            }
+
+            let mut bytes = Vec::new();
+            File::open(full_path)?
+                .take(remaining.saturating_add(1))
+                .read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > remaining {
+                return Err(CoreError::Zip(
+                    "Project exceeds maximum export size (200 MB)".into(),
+                ));
+            }
+            total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+
             writer
                 .start_file(arc_name, options)
                 .map_err(|e| CoreError::Zip(e.to_string()))?;
-            let bytes = fs::read(full_path)?;
             writer.write_all(&bytes)?;
         }
 
@@ -79,18 +125,30 @@ pub fn export_project_zip(projects_dir: &Path, proj_name: &str) -> Result<Vec<u8
 }
 
 fn is_safe_zip_member(raw_name: &str) -> Option<String> {
+    if raw_name.contains('\0') {
+        return None;
+    }
     let norm = raw_name.replace('\\', "/");
     let trimmed = norm.trim_matches('/');
-    if trimmed.is_empty() || trimmed.starts_with("__MACOSX/") {
+    if trimmed.is_empty()
+        || trimmed.starts_with("__MACOSX/")
+        || trimmed.chars().count() > MAX_REL_PATH_CHARS
+    {
         return None;
     }
 
     let segments: Vec<&str> = trimmed.split('/').collect();
-    if segments.iter().any(|s| *s == ".." || s.is_empty() || s.contains(':')) {
-        return None;
-    }
-    if let Some(last) = segments.last() {
-        if last.starts_with('.') {
+    for seg in &segments {
+        if seg.is_empty()
+            || *seg == "."
+            || *seg == ".."
+            || seg.starts_with('.')
+            || seg.starts_with('-')
+            || seg.contains(':')
+            || has_invalid_segment_edge(seg)
+            || is_windows_reserved_name(seg)
+            || seg.chars().count() > MAX_SEGMENT_CHARS
+        {
             return None;
         }
     }
@@ -156,7 +214,14 @@ pub fn import_project_zip(
     let mut archive =
         ZipArchive::new(Cursor::new(zip_bytes)).map_err(|e| CoreError::Zip(e.to_string()))?;
 
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(CoreError::Zip(format!(
+            "ZIP archive has too many entries (max {MAX_ZIP_ENTRIES})"
+        )));
+    }
+
     let mut valid_indices: Vec<(usize, String)> = Vec::new();
+    let mut declared_total: u64 = 0;
     for idx in 0..archive.len() {
         let file = archive
             .by_index(idx)
@@ -164,9 +229,33 @@ pub fn import_project_zip(
         if file.is_dir() {
             continue;
         }
-        if let Some(safe_rel) = is_safe_zip_member(file.name()) {
-            valid_indices.push((idx, safe_rel));
+        let Some(safe_rel) = is_safe_zip_member(file.name()) else {
+            continue;
+        };
+        let uncompressed = file.size();
+        let compressed = file.compressed_size();
+        if uncompressed > MAX_ZIP_FILE_BYTES {
+            return Err(CoreError::Zip(format!(
+                "ZIP entry '{}' exceeds max uncompressed file size (25 MB)",
+                safe_rel
+            )));
         }
+        if uncompressed > MAX_ZIP_RATIO_THRESHOLD
+            && file.compression() != CompressionMethod::Stored
+            && (compressed == 0 || uncompressed / compressed > MAX_ZIP_RATIO)
+        {
+            return Err(CoreError::Zip(format!(
+                "ZIP entry '{}' rejected: suspicious compression ratio",
+                safe_rel
+            )));
+        }
+        declared_total = declared_total.saturating_add(uncompressed);
+        if declared_total > MAX_ZIP_TOTAL_BYTES {
+            return Err(CoreError::Zip(
+                "ZIP archive exceeds max total uncompressed size (150 MB)".into(),
+            ));
+        }
+        valid_indices.push((idx, safe_rel));
     }
 
     if valid_indices.is_empty() {
@@ -193,33 +282,66 @@ pub fn import_project_zip(
 
     fs::create_dir_all(&proj_dir)?;
     let mut extracted_count = 0usize;
+    let mut total_extracted: u64 = 0;
 
-    for (idx, rel) in valid_indices {
-        let stripped = match &strip_prefix {
-            Some(prefix) => rel.strip_prefix(prefix).unwrap_or(&rel),
-            None => &rel,
-        };
-        if stripped.is_empty() {
-            continue;
+    let extract_res: Result<(), CoreError> = (|| {
+        for (idx, rel) in valid_indices {
+            let stripped = match &strip_prefix {
+                Some(prefix) => rel.strip_prefix(prefix).unwrap_or(&rel),
+                None => &rel,
+            };
+            if stripped.is_empty() {
+                continue;
+            }
+
+            let Ok((_, Some(dest_path))) =
+                resolve_safe_project_path(&paths.projects_dir, &final_proj_name, Some(stripped))
+            else {
+                continue;
+            };
+
+            if let Some(parent) = dest_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+
+            let member = archive
+                .by_index(idx)
+                .map_err(|e| CoreError::Zip(e.to_string()))?;
+            let compressed_sz = member.compressed_size();
+            let compression = member.compression();
+            let remaining = MAX_ZIP_TOTAL_BYTES.saturating_sub(total_extracted);
+            let file_limit = MAX_ZIP_FILE_BYTES.min(remaining);
+
+            let mut out_bytes = Vec::new();
+            member
+                .take(file_limit.saturating_add(1))
+                .read_to_end(&mut out_bytes)?;
+
+            let actual_sz = out_bytes.len() as u64;
+            if actual_sz > file_limit {
+                return Err(CoreError::Zip(
+                    "ZIP archive exceeds maximum allowed uncompressed size".into(),
+                ));
+            }
+            if actual_sz > MAX_ZIP_RATIO_THRESHOLD
+                && compression != CompressionMethod::Stored
+                && (compressed_sz == 0 || actual_sz / compressed_sz > MAX_ZIP_RATIO)
+            {
+                return Err(CoreError::Zip(
+                    "ZIP entry rejected: suspicious actual compression ratio".into(),
+                ));
+            }
+
+            total_extracted = total_extracted.saturating_add(actual_sz);
+            fs::write(&dest_path, out_bytes)?;
+            extracted_count += 1;
         }
+        Ok(())
+    })();
 
-        let Ok((_, Some(dest_path))) =
-            resolve_safe_project_path(&paths.projects_dir, &final_proj_name, Some(stripped))
-        else {
-            continue;
-        };
-
-        if let Some(parent) = dest_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
-        let mut member = archive
-            .by_index(idx)
-            .map_err(|e| CoreError::Zip(e.to_string()))?;
-        let mut out_bytes = Vec::new();
-        member.read_to_end(&mut out_bytes)?;
-        fs::write(&dest_path, out_bytes)?;
-        extracted_count += 1;
+    if let Err(err) = extract_res {
+        let _ = fs::remove_dir_all(&proj_dir);
+        return Err(err);
     }
 
     let main_tex_path = proj_dir.join("main.tex");

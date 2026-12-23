@@ -1,6 +1,6 @@
 // NaTex Studio - Auto-Updater Module (1-Click Popup + What's New Modal)
 const NATEXR_RELEASES_URL = 'https://github.com/NachoFari/NaTexR/releases';
-const NATEXR_DEFAULT_VERSION = 'v1.1.0';
+const NATEXR_DEFAULT_VERSION = 'v1.2.0';
 const NATEXR_LAST_SEEN_KEY = 'natex_last_seen_version';
 const NATEXR_DISMISSED_SESSION_KEY = 'natex_upd_dismissed_ver';
 
@@ -10,6 +10,11 @@ let _lastInstalledVersion = NATEXR_DEFAULT_VERSION;
 
 const BUILTIN_RELEASE_NOTES = {
     es: {
+        'v1.2.0': `### Nuevas funciones y mejoras en NaTexR v1.2.0
+- **Seguridad integral reforzada**: servidor enlazado a \`127.0.0.1\` con token de sesión \`HttpOnly\`, API keys cifradas con **Windows DPAPI** y enmascaradas en Ajustes, verificación **SHA-256** en el auto-updater, SVGs de Typst aislados en Blob \`<img>\`, cabeceras \`nosniff\`/CSP/sandbox y \`-shell-escape\` desactivado por defecto.
+- **Carpetas y subcarpetas en Inicio**: organiza tus proyectos con drag-and-drop, breadcrumbs, menú de clic derecho y navegación por teclado (\`↑/↓/Enter/F2/Del\`).
+- **Compilación más estable**: eliminada la condición de carrera en vistas previas paralelas de Typst, detección exacta de \`error_line\` en Tectonic y Outline libre de encabezados fantasma \`\\verb\`.
+- **Editor y UX pulidos**: \`Ctrl+Z\` intacto al expandir snippets/auto-cierre, menú contextual unificado en el sidebar con atajos dinámicos, autocompletado multi-archivo, Diff por hunks (±3 líneas), contador de palabras Typst, resaltado \`Ctrl+F\`, dirty dot \`•\` en pestañas, paginador multi-página en Inicio y contraste WCAG AA en temas claros (\`sakura\`, \`rabbit\`, \`unicorn\`).`,
         'v1.1.0': `### Nuevas funciones en NaTexR v1.1.0
 - **Auto-actualizador en 1 clic**: descarga e instala nuevas versiones sin usar Git.
 - **Esquema multi-archivo (LaTeX y Typst)**: navega entre secciones de subarchivos incluidos directamente desde la barra lateral.
@@ -23,6 +28,11 @@ const BUILTIN_RELEASE_NOTES = {
 - **20+ temas con mascotas pixel art**: personaliza la interfaz con efectos ambientales configurables.`
     },
     en: {
+        'v1.2.0': `### What's New in NaTexR v1.2.0
+- **Comprehensive security hardening**: server bound to \`127.0.0.1\` with an \`HttpOnly\` session token, **Windows DPAPI** encrypted API keys masked in Settings, **SHA-256** verified auto-updater, sandboxed Blob \`<img>\` Typst SVGs, \`nosniff\`/CSP/sandbox headers, and \`-shell-escape\` off by default.
+- **Nested Home folders**: organize projects with drag-and-drop, breadcrumbs, right-click menus, and keyboard navigation (\`↑/↓/Enter/F2/Del\`).
+- **More reliable compilation**: eliminated the parallel Typst live-preview race condition, fixed Tectonic \`error_line\` parsing, and stripped \`\\verb\`/verbatim ghost headings from the Outline.
+- **Editor & UX polish**: undo-safe snippets/auto-pairing, unified sidebar right-click menus with live shortcut hints, cross-file autocomplete, hunk-windowed visual Diff (±3 lines), Typst-aware word count, \`Ctrl+F\` backdrop highlights, tab dirty dot \`•\`, multi-page Home preview pager, and WCAG AA contrast on light themes (\`sakura\`, \`rabbit\`, \`unicorn\`).`,
         'v1.1.0': `### What's New in NaTexR v1.1.0
 - **1-click auto-updater**: download and install new releases without Git.
 - **Multi-file outline (LaTeX & Typst)**: jump across sections in included subfiles directly from the sidebar.
@@ -40,7 +50,7 @@ const BUILTIN_RELEASE_NOTES = {
 function getBuiltinReleaseNotes(ver) {
     const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
     const langNotes = isEn ? BUILTIN_RELEASE_NOTES.en : BUILTIN_RELEASE_NOTES.es;
-    return langNotes[ver] || langNotes['v1.1.0'] || langNotes['v1.0.0'] || '';
+    return langNotes[ver] || langNotes['v1.2.0'] || langNotes['v1.1.0'] || langNotes['v1.0.0'] || '';
 }
 
 function isStrictlyNewerVersion(latestTag, installedTag = NATEXR_DEFAULT_VERSION) {
@@ -241,7 +251,10 @@ function openUpdateAvailableModal(data) {
         const notes = data.release_notes || data.body || getBuiltinReleaseNotes(latestVer);
         notesEl.innerHTML = renderSafeReleaseNotesMarkdown(notes);
     }
-    if (releasesLink) releasesLink.href = data.releases_page || NATEXR_RELEASES_URL;
+    if (releasesLink) {
+        releasesLink.href = (typeof safeUrl === 'function' ? safeUrl(data.releases_page, false) : '') || NATEXR_RELEASES_URL;
+        releasesLink.setAttribute('rel', 'noopener noreferrer');
+    }
     if (progressWrap) progressWrap.classList.add('hidden');
     if (errorBox) {
         errorBox.classList.add('hidden');
@@ -334,7 +347,7 @@ function openWhatsNewModal(versionOverride = null, notesOverride = null) {
         } else if (BUILTIN_RELEASE_NOTES.es[ver] || BUILTIN_RELEASE_NOTES.en[ver]) {
             notes = getBuiltinReleaseNotes(ver);
         } else {
-            notes = getBuiltinReleaseNotes('v1.1.0');
+            notes = getBuiltinReleaseNotes('v1.2.0');
         }
     }
 
@@ -418,7 +431,7 @@ async function checkForUpdates(manual = false) {
                 }
                 html += `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
                     <button id="btnOpenUpdatePopup" class="btn-primary" style="font-size:12px; padding:6px 12px;">${updIcon('download', 13)} ${isEn ? 'Update now (1-click)' : 'Actualizar ahora (1 clic)'}</button>
-                    <a href="${updEscape(data.releases_page || NATEXR_RELEASES_URL)}" target="_blank" class="btn-secondary" style="font-size:12px; padding:6px 12px; text-decoration:none; display:inline-flex; align-items:center;">
+                    <a href="${updEscape((typeof safeUrl === 'function' ? safeUrl(data.releases_page, false) : '') || NATEXR_RELEASES_URL)}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="font-size:12px; padding:6px 12px; text-decoration:none; display:inline-flex; align-items:center;">
                         ${updIcon('external', 13)} ${isEn ? 'GitHub Releases' : 'GitHub Releases'}
                     </a>
                 </div>`;

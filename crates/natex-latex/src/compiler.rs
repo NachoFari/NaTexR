@@ -5,6 +5,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime};
 
 use natex_core::{AppPaths, LatexCompiler};
@@ -18,8 +19,165 @@ use std::os::windows::process::CommandExt;
 
 const COMPILE_TIMEOUT: Duration = Duration::from_secs(90);
 const AUTO_PROBE_TIMEOUT: Duration = Duration::from_secs(25);
-const TLMGR_TIMEOUT: Duration = Duration::from_secs(45);
-const MAX_TLMGR_INSTALLS: usize = 5;
+const TLMGR_TIMEOUT: Duration = Duration::from_secs(25);
+const MAX_TLMGR_INSTALLS: usize = 3;
+const MAX_COMPILER_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+
+fn tex_root_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)^\s*%\s*!TeX\s+root\s*=\s*(.+?)\s*$").expect("valid TeX root regex")
+    })
+}
+
+fn biblatex_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\bbiblatex\b[^}]*\}")
+            .expect("valid biblatex regex")
+    })
+}
+
+fn biber_opt_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\bbackend\s*=\s*biber\b").expect("valid backend=biber regex"))
+}
+
+fn bibtex_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\\(?:bibliography|addbibresource)\s*(?:\[[^\]]*\])?\s*\{[^}]+\}")
+            .expect("valid bibtex regex")
+    })
+}
+
+fn minted_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\bminted\b[^}]*\}")
+            .expect("valid minted regex")
+    })
+}
+
+fn inputenc_fontenc_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\b(inputenc|fontenc)\b[^}]*\}")
+            .expect("valid inputenc/fontenc regex")
+    })
+}
+
+fn fontspec_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\bfontspec\b[^}]*\}")
+            .expect("valid fontspec regex")
+    })
+}
+
+fn lualatex_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"\\directlua\b|\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\b(luacode|luatextra|luaotfload)\b[^}]*\}",
+        )
+        .expect("valid lualatex regex")
+    })
+}
+
+fn missing_sty_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"File `([a-zA-Z0-9_-]+)\.(?:sty|cls|def)' not found").expect("valid regex")
+    })
+}
+
+fn safe_pkg_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,48}$").expect("valid regex"))
+}
+
+fn cite_undef_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)citation.*undefined").expect("valid citation regex"))
+}
+
+fn tectonic_err_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?mi)^\s*error:\s*(?:\./)?(?:[a-z]:[\\/])?[^:\r\n]+:(\d+):")
+            .expect("valid regex")
+    })
+}
+
+fn tectonic_warn_line_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?mi)^\s*warning:\s*(?:\./)?(?:[a-z]:[\\/])?[^:\r\n]+:(\d+):")
+            .expect("valid regex")
+    })
+}
+
+fn tex_line_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\bl\.(\d+)\b").expect("valid regex"))
+}
+
+fn overfull_warn_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\bwarning:\s*[^:\r\n]+:\d+:\s*(Overfull|Underfull)").expect("valid regex")
+    })
+}
+
+fn generic_line_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r":(\d+):").expect("valid regex"))
+}
+
+fn warning_log_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?im)\b(warning|error):|LaTeX Warning:|Package\s+\S+\s+Warning:|^!\s")
+            .expect("valid warning regex")
+    })
+}
+
+fn tex_fatal_err_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?m)^!\s").expect("valid tex error regex"))
+}
+
+fn has_log_error_line(log_text: &str) -> bool {
+    tectonic_err_regex().is_match(log_text) || tex_fatal_err_regex().is_match(log_text)
+}
+
+fn format_cli_target(target: &str) -> String {
+    if target.starts_with("./") {
+        target.to_string()
+    } else {
+        format!("./{target}")
+    }
+}
+
+fn has_dangerous_cmd_chars(s: &str) -> bool {
+    s.chars()
+        .any(|c| matches!(c, '&' | '|' | '^' | '%' | '!' | '"' | '<' | '>' | '\r' | '\n' | '\0'))
+}
+
+fn read_pipe_capped<R: Read>(pipe: R, limit: usize) -> String {
+    let mut buf = Vec::new();
+    let _ = pipe.take(limit as u64 + 1).read_to_end(&mut buf);
+    let truncated = buf.len() > limit;
+    if truncated {
+        buf.truncate(limit);
+    }
+    let mut text = String::from_utf8_lossy(&buf).into_owned();
+    if truncated {
+        text.push_str("\n...[output truncated at 4 MB]");
+    }
+    text
+}
 
 /// Discovered LaTeX toolchain binaries on the host system.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -55,7 +213,7 @@ pub struct LatexCompileOptions {
 impl Default for LatexCompileOptions {
     fn default() -> Self {
         Self {
-            allow_shell_escape: true,
+            allow_shell_escape: false,
             auto_install_packages: true,
             auto_bibtex_multipass: true,
         }
@@ -268,27 +426,43 @@ fn normalize_rel_path(path: &Path) -> String {
     parts.join("/")
 }
 
+fn has_unsafe_target_segment(rel: &str) -> bool {
+    rel.is_empty()
+        || rel.contains(':')
+        || rel.contains('\0')
+        || rel
+            .split(['/', '\\'])
+            .any(|seg| seg.starts_with('-') || seg == "..")
+}
+
 /// Determines which `.tex` file in `proj_dir` should be compiled as the root document:
 /// 1. `% !TeX root = <relpath>` in the first 10 lines of `code`.
 /// 2. `req_file` itself if `code` contains `\documentclass`.
 /// 3. `main.tex` if it exists and contains `\documentclass`.
 /// 4. Any root-level `.tex` file in `proj_dir` containing `\documentclass`.
 pub fn detect_compile_target(proj_dir: &Path, req_file: &str, code: &str) -> String {
-    let root_re =
-        Regex::new(r"(?i)^\s*%\s*!TeX\s+root\s*=\s*(.+?)\s*$").expect("valid TeX root regex");
+    let root_re = tex_root_regex();
 
     // 1. Check `% !TeX root = <relpath>` in top 10 lines.
     for line in code.lines().take(10) {
         if let Some(caps) = root_re.captures(line) {
             let raw_rel = caps[1].trim().trim_matches('"').trim_matches('\'');
-            if !raw_rel.is_empty() {
+            if !raw_rel.is_empty()
+                && !raw_rel.contains(':')
+                && !raw_rel.contains('\0')
+                && !raw_rel.starts_with(['/', '\\'])
+            {
                 let req_parent = Path::new(req_file).parent().unwrap_or_else(|| Path::new(""));
                 let joined_from_req = normalize_rel_path(&req_parent.join(raw_rel));
-                if !joined_from_req.is_empty() && proj_dir.join(&joined_from_req).is_file() {
+                if !has_unsafe_target_segment(&joined_from_req)
+                    && proj_dir.join(&joined_from_req).is_file()
+                {
                     return joined_from_req;
                 }
                 let joined_from_proj = normalize_rel_path(Path::new(raw_rel));
-                if !joined_from_proj.is_empty() && proj_dir.join(&joined_from_proj).is_file() {
+                if !has_unsafe_target_segment(&joined_from_proj)
+                    && proj_dir.join(&joined_from_proj).is_file()
+                {
                     return joined_from_proj;
                 }
             }
@@ -369,9 +543,8 @@ fn strip_tex_comments(code: &str) -> String {
 pub fn analyze_preamble(code: &str) -> PreambleAnalysis {
     let stripped = strip_tex_comments(code);
 
-    let biblatex_re = Regex::new(r"\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\bbiblatex\b[^}]*\}")
-        .expect("valid biblatex regex");
-    let biber_opt_re = Regex::new(r"\bbackend\s*=\s*biber\b").expect("valid backend=biber regex");
+    let biblatex_re = biblatex_regex();
+    let biber_opt_re = biber_opt_regex();
 
     let uses_biber = biblatex_re.captures_iter(&stripped).any(|caps| {
         caps.get(1)
@@ -379,28 +552,13 @@ pub fn analyze_preamble(code: &str) -> PreambleAnalysis {
             .unwrap_or(false)
     });
 
-    let bibtex_re = Regex::new(r"\\(?:bibliography|addbibresource)\s*(?:\[[^\]]*\])?\s*\{[^}]+\}")
-        .expect("valid bibtex regex");
-    let uses_bibtex = bibtex_re.is_match(&stripped);
-
-    let minted_re = Regex::new(r"\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\bminted\b[^}]*\}")
-        .expect("valid minted regex");
-    let uses_minted = minted_re.is_match(&stripped) || code.contains("--shell-escape");
-
-    let inputenc_fontenc_re =
-        Regex::new(r"\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\b(inputenc|fontenc)\b[^}]*\}")
-            .expect("valid inputenc/fontenc regex");
-    let fontspec_re = Regex::new(r"\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\bfontspec\b[^}]*\}")
-        .expect("valid fontspec regex");
+    let uses_bibtex = bibtex_regex().is_match(&stripped);
+    let uses_minted = minted_regex().is_match(&stripped) || stripped.contains("--shell-escape");
 
     let uses_pdflatex_only =
-        inputenc_fontenc_re.is_match(&stripped) && !fontspec_re.is_match(&stripped);
+        inputenc_fontenc_regex().is_match(&stripped) && !fontspec_regex().is_match(&stripped);
 
-    let lualatex_re = Regex::new(
-        r"\\directlua\b|\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\b(luacode|luatextra|luaotfload)\b[^}]*\}",
-    )
-    .expect("valid lualatex regex");
-    let uses_lualatex = lualatex_re.is_match(&stripped);
+    let uses_lualatex = lualatex_regex().is_match(&stripped);
 
     PreambleAnalysis {
         uses_bibtex,
@@ -416,9 +574,8 @@ pub fn extract_missing_sty_packages(log: &str) -> Vec<String> {
     if log.is_empty() {
         return Vec::new();
     }
-    let file_re =
-        Regex::new(r"File `([a-zA-Z0-9_-]+)\.(?:sty|cls|def)' not found").expect("valid regex");
-    let safe_re = Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,48}$").expect("valid regex");
+    let file_re = missing_sty_regex();
+    let safe_re = safe_pkg_regex();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for caps in file_re.captures_iter(log) {
@@ -439,15 +596,29 @@ fn needs_rerun(log: &str) -> bool {
     {
         return true;
     }
-    let cite_re = Regex::new(r"(?i)citation.*undefined").expect("valid citation regex");
-    cite_re.is_match(log)
+    cite_undef_regex().is_match(log)
 }
 
-/// Executes `tlmgr install <pkg>` with `CREATE_NO_WINDOW` and a 45-second timeout.
+/// Executes `tlmgr install <pkg>` with strict package-name and path validation,
+/// `CREATE_NO_WINDOW` (on Windows), and a 25-second timeout.
 fn run_tlmgr_install(tlmgr_bin: &Path, pkg: &str, cwd: &Path) -> Result<(bool, String), String> {
+    if !safe_pkg_regex().is_match(pkg) {
+        return Err(format!("Invalid package name rejected: '{pkg}'"));
+    }
+
+    let resolved_bin = tlmgr_bin
+        .canonicalize()
+        .unwrap_or_else(|_| tlmgr_bin.to_path_buf());
+
     #[cfg(windows)]
     {
-        let bin_str = tlmgr_bin.to_string_lossy().into_owned();
+        let mut bin_str = resolved_bin.to_string_lossy().into_owned();
+        if let Some(stripped) = bin_str.strip_prefix(r"\\?\") {
+            bin_str = stripped.to_string();
+        }
+        if has_dangerous_cmd_chars(&bin_str) {
+            return Err("Skipping tlmgr: path contains unsafe shell metacharacters.".to_string());
+        }
         let lower = bin_str.to_ascii_lowercase();
         if lower.ends_with(".bat") || lower.ends_with(".cmd") {
             return run_command_with_timeout(
@@ -457,8 +628,17 @@ fn run_tlmgr_install(tlmgr_bin: &Path, pkg: &str, cwd: &Path) -> Result<(bool, S
                 TLMGR_TIMEOUT,
             );
         }
+        return run_command_with_timeout(Path::new(&bin_str), &["install", pkg], cwd, TLMGR_TIMEOUT);
     }
-    run_command_with_timeout(tlmgr_bin, &["install", pkg], cwd, TLMGR_TIMEOUT)
+
+    #[cfg(not(windows))]
+    {
+        let bin_str = resolved_bin.to_string_lossy();
+        if has_dangerous_cmd_chars(&bin_str) {
+            return Err("Skipping tlmgr: path contains unsafe characters.".to_string());
+        }
+        run_command_with_timeout(&resolved_bin, &["install", pkg], cwd, TLMGR_TIMEOUT)
+    }
 }
 
 /// Removes benign system noise such as `Fontconfig error:` lines from compiler output.
@@ -482,26 +662,37 @@ pub fn extract_compiler_error_line(log_text: &str) -> Option<usize> {
         return None;
     }
 
-    // 1. Explicit Tectonic error line (e.g., "error: main.tex:202:")
-    let tectonic_err_re = Regex::new(r"(?m)^\s*error:\s*[^:\n]+:(\d+):").expect("valid regex");
-    if let Some(caps) = tectonic_err_re.captures(log_text) {
+    // 1. Explicit Tectonic error line (e.g., "error: err.tex:4: Undefined control sequence",
+    //    "error: ./err.tex:4: ...", or "error: C:\path\err.tex:4: ...")
+    if let Some(caps) = tectonic_err_regex().captures(log_text) {
         if let Ok(line) = caps[1].parse::<usize>() {
             return Some(line);
         }
     }
 
     // 2. Classic TeX error marker (e.g., "l.202")
-    let tex_line_re = Regex::new(r"\bl\.(\d+)\b").expect("valid regex");
-    if let Some(caps) = tex_line_re.captures(log_text) {
+    if let Some(caps) = tex_line_regex().captures(log_text) {
         if let Ok(line) = caps[1].parse::<usize>() {
             return Some(line);
         }
     }
 
-    // 3. Generic ":<num>:" fallback, excluding Overfull/Underfull warnings.
-    let overfull_re =
-        Regex::new(r"(?i)\bwarning:\s*[^:\n]+:\d+:\s*(Overfull|Underfull)").expect("valid regex");
-    let generic_re = Regex::new(r":(\d+):").expect("valid regex");
+    // 3. Tectonic warning line (excluding Overfull/Underfull)
+    let overfull_re = overfull_warn_regex();
+    let warn_re = tectonic_warn_line_regex();
+    for line in log_text.lines() {
+        if overfull_re.is_match(line) {
+            continue;
+        }
+        if let Some(caps) = warn_re.captures(line) {
+            if let Ok(n) = caps[1].parse::<usize>() {
+                return Some(n);
+            }
+        }
+    }
+
+    // 4. Generic ":<num>:" fallback, excluding Overfull/Underfull warnings.
+    let generic_re = generic_line_regex();
     for line in log_text.lines() {
         if overfull_re.is_match(line) {
             continue;
@@ -539,20 +730,14 @@ fn run_command_with_timeout(
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
 
-    let stdout_handle = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut out) = stdout_pipe {
-            let _ = out.read_to_end(&mut buf);
-        }
-        String::from_utf8_lossy(&buf).into_owned()
+    let stdout_handle = std::thread::spawn(move || match stdout_pipe {
+        Some(out) => read_pipe_capped(out, MAX_COMPILER_OUTPUT_BYTES),
+        None => String::new(),
     });
 
-    let stderr_handle = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut err) = stderr_pipe {
-            let _ = err.read_to_end(&mut buf);
-        }
-        String::from_utf8_lossy(&buf).into_owned()
+    let stderr_handle = std::thread::spawn(move || match stderr_pipe {
+        Some(err) => read_pipe_capped(err, MAX_COMPILER_OUTPUT_BYTES),
+        None => String::new(),
     });
 
     let start = Instant::now();
@@ -757,10 +942,11 @@ fn build_failure_hint(
     None
 }
 
-/// Resolves a safe path inside `proj_dir`, falling back to `main.tex` if `req_file` escapes.
+/// Resolves a safe path inside `proj_dir`, falling back to `main.tex` if `req_file` escapes
+/// or contains unsafe segments (e.g. leading `-`, `:`, `\0`).
 fn safe_target_in_proj(proj_dir: &Path, req_file: &str) -> (String, PathBuf) {
     let normalized = normalize_rel_path(Path::new(req_file));
-    let rel = if normalized.is_empty() {
+    let rel = if normalized.is_empty() || has_unsafe_target_segment(&normalized) {
         "main.tex".to_string()
     } else {
         normalized
@@ -771,6 +957,7 @@ fn safe_target_in_proj(proj_dir: &Path, req_file: &str) -> (String, PathBuf) {
 
 /// Saves `code` to `req_file`, resolves the root `.tex` target, selects the best LaTeX engine,
 /// runs compilation (plus `biber` + second pass when needed), and returns a structured `CompileResult`.
+/// Shell escape is disabled by default; use `compile_latex_with_options` to opt in explicitly.
 pub fn compile_latex(
     paths: &AppPaths,
     proj_dir: &Path,
@@ -778,7 +965,7 @@ pub fn compile_latex(
     code: &str,
     preferred: LatexCompiler,
 ) -> CompileResult {
-    compile_latex_with_options(paths, proj_dir, req_file, code, preferred, true)
+    compile_latex_with_options(paths, proj_dir, req_file, code, preferred, false)
 }
 
 /// Saves `code` to `req_file`, resolves the root `.tex` target, selects the best LaTeX engine,
@@ -1009,17 +1196,32 @@ fn run_single_engine(
     let pdf_mtime_before: Option<SystemTime> =
         fs::metadata(&pdf_path).and_then(|m| m.modified()).ok();
 
+    if has_unsafe_target_segment(compile_target) {
+        return CompileResult {
+            success: false,
+            pdf_file: None,
+            compiled_file: compile_target.to_string(),
+            engine_used: engine.as_str().to_string(),
+            has_warnings: false,
+            warning_log: String::new(),
+            log: "Invalid compile target path rejected.".to_string(),
+            error_line: None,
+            hint: None,
+        };
+    }
+
+    let cli_target = format_cli_target(compile_target);
     let run_result = if engine == LatexCompiler::Tectonic {
-        let args = ["--synctex", "-Z", "continue-on-errors", compile_target];
+        let args = ["--synctex", "-Z", "continue-on-errors", &cli_target];
         run_command_with_timeout(engine_bin, &args, proj_dir, timeout)
     } else {
         let mut args: Vec<&str> = vec!["-interaction=nonstopmode", "-synctex=1"];
         if options.allow_shell_escape && analysis.uses_minted {
             args.push("-shell-escape");
-        } else if !options.allow_shell_escape {
+        } else {
             args.push("-no-shell-escape");
         }
-        args.push(compile_target);
+        args.push(&cli_target);
 
         let mut attempted_pkgs: HashSet<String> = HashSet::new();
         let mut notes: Vec<String> = Vec::new();
@@ -1089,13 +1291,11 @@ fn run_single_engine(
                 _ => false,
             };
 
-            let warning_re =
-                Regex::new(r"(?im)\b(warning|error):|LaTeX Warning:|Package\s+\S+\s+Warning:|^!\s")
-                    .expect("valid warning regex");
-            let has_warnings = warning_re.is_match(&raw_log);
+            let has_warnings = warning_log_regex().is_match(&raw_log);
 
             if proc_ok || pdf_is_fresh {
-                let is_tolerant_error = !proc_ok;
+                let has_log_error = has_log_error_line(&raw_log);
+                let is_tolerant_error = !proc_ok || has_log_error;
                 let effective_warnings = has_warnings || is_tolerant_error;
                 let error_line = if is_tolerant_error {
                     extract_compiler_error_line(&raw_log)
@@ -1168,9 +1368,14 @@ fn run_tex_with_bib_and_multipass(
     let mut bib_ran: Option<&str> = None;
     let mut bib_log_append = String::new();
 
+    if stem.is_empty() || stem.starts_with('-') || stem.contains(':') || stem.contains('\0') {
+        return Ok((ok, log));
+    }
+
+    let bib_target = format_cli_target(stem);
     if analysis.uses_biber {
         if let Some(ref biber_bin) = engines.biber {
-            match run_command_with_timeout(biber_bin, &[stem], proj_dir, timeout) {
+            match run_command_with_timeout(biber_bin, &[&bib_target], proj_dir, timeout) {
                 Ok((_, biber_log)) => {
                     bib_ran = Some("biber");
                     if !biber_log.is_empty() {
@@ -1184,7 +1389,7 @@ fn run_tex_with_bib_and_multipass(
         }
     } else if analysis.uses_bibtex {
         if let Some(ref bibtex_bin) = engines.bibtex {
-            match run_command_with_timeout(bibtex_bin, &[stem], proj_dir, timeout) {
+            match run_command_with_timeout(bibtex_bin, &[&bib_target], proj_dir, timeout) {
                 Ok((_, bibtex_log)) => {
                     bib_ran = Some("bibtex");
                     if !bibtex_log.is_empty() {

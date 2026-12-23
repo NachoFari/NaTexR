@@ -78,15 +78,15 @@ function updateAiProviderPanels(provider) {
             warningBanner.style.background = 'rgba(16, 185, 129, 0.12)';
             warningBanner.style.borderLeft = '3px solid var(--success, #10B981)';
             warningBanner.innerHTML = `
-                <strong style="color: var(--success, #10B981); display: block; margin-bottom: 4px;"style="display:flex;align-items:center;gap:6px;">${aiIcon('sparkles', 14)} Compatible con todas las funciones</strong>
+                <strong style="color: var(--success, #10B981); display: flex; align-items: center; gap: 6px; margin-bottom: 4px;">${aiIcon('sparkles', 14)} Compatible con todas las funciones</strong>
                 <span style="color: var(--text-main);">Google Gemini está habilitado tanto para el <strong>Copiloto de LaTeX</strong> (chat, fórmulas, errores) como para el <strong>Dictáfono de Clases a PDF</strong>.</span>
             `;
         } else {
             warningBanner.style.background = 'rgba(255, 170, 0, 0.12)';
             warningBanner.style.borderLeft = '3px solid var(--fox-orange, #ffaa00)';
             warningBanner.innerHTML = `
-                <strong style="color: var(--fox-orange, #ffaa00); display: block; margin-bottom: 4px;"style="display:flex;align-items:center;gap:6px;">${aiIcon('mic', 14, 'nx-icon-warn')} Dictáfono solo disponible con la API de Gemini</strong>
-                <span style="color: var(--text-main);">La transcripción de audio a LaTeX y PDF requiere la API de Google Gemini (procesamiento directo de audio). Puedes obtener tu clave gratuita en <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--fox-orange); text-decoration:underline; font-weight:700;">Google AI Studio</a>.<br><span style="margin-top:4px; display:inline-block; color:var(--text-muted);">Para el <strong>Asistente Copiloto de LaTeX</strong> (chat, generación de fórmulas y corrección de errores), este proveedor funcionará al 100%.</span></span>
+                <strong style="color: var(--fox-orange, #ffaa00); display: flex; align-items: center; gap: 6px; margin-bottom: 4px;">${aiIcon('mic', 14, 'nx-icon-warn')} Dictáfono solo disponible con la API de Gemini</strong>
+                <span style="color: var(--text-main);">La transcripción de audio a LaTeX y PDF requiere la API de Google Gemini (procesamiento directo de audio). Puedes obtener tu clave gratuita en <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--fox-orange); text-decoration:underline; font-weight:700;">Google AI Studio</a>.<br><span style="margin-top:4px; display:inline-block; color:var(--text-muted);">Para el <strong>Asistente Copiloto de LaTeX</strong> (chat, generación de fórmulas y corrección de errores), este proveedor funcionará al 100%.</span></span>
             `;
         }
     }
@@ -121,6 +121,16 @@ function insertCodeIntoEditor(code) {
     }
 }
 
+function aiEscapeHtml(text) {
+    if (typeof escapeHtml === 'function') return escapeHtml(text);
+    return String(text ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function renderAiFormattedText(rawText) {
     if (!rawText) return '';
     const codeBlockRegex = /```([a-zA-Z0-9_\-]+)?\n([\s\S]*?)```/g;
@@ -134,18 +144,18 @@ function renderAiFormattedText(rawText) {
 
     while ((match = codeBlockRegex.exec(rawText)) !== null) {
         const textBefore = rawText.substring(lastIndex, match.index);
-        const escapedText = typeof escapeHtml === 'function' ? escapeHtml(textBefore) : textBefore;
+        const escapedText = aiEscapeHtml(textBefore);
         html += escapedText.replace(/\n/g, '<br>');
 
         const lang = match[1] || 'latex';
         const code = match[2];
         const encodedCode = encodeURIComponent(code);
-        const escapedCode = typeof escapeHtml === 'function' ? escapeHtml(code) : code;
+        const escapedCode = aiEscapeHtml(code);
 
         html += `
             <div class="ai-code-block" style="background:var(--bg-dark); border:1px solid var(--border-color); border-radius:8px; margin:8px 0; overflow:hidden;">
                 <div style="background:var(--bg-surface); padding:4px 10px; display:flex; justify-content:space-between; align-items:center; font-size:11px; border-bottom:1px solid var(--border-color); color:var(--text-muted);">
-                    <span style="font-family:monospace; font-weight:600; text-transform:uppercase;">${lang}</span>
+                    <span style="font-family:monospace; font-weight:600; text-transform:uppercase;">${aiEscapeHtml(lang)}</span>
                     <div style="display:flex; gap:6px;">
                         <button type="button" class="btn-ai-code-copy" data-code="${encodedCode}" style="background:var(--bg-elevated); border:1px solid var(--border-color); color:var(--text-main); font-size:11px; padding:2px 7px; border-radius:4px; cursor:pointer;">${aiIcon('copy', 12)} ${copyLabel}</button>
                         <button type="button" class="btn-ai-code-insert" data-code="${encodedCode}" style="background:var(--fox-orange); color:var(--on-accent, #ffffff); border:none; font-size:11px; padding:2px 8px; border-radius:4px; cursor:pointer;">${aiIcon('plus', 12)} ${insertLabel}</button>
@@ -159,7 +169,7 @@ function renderAiFormattedText(rawText) {
 
     if (lastIndex < rawText.length) {
         const textRemaining = rawText.substring(lastIndex);
-        const escapedRemaining = typeof escapeHtml === 'function' ? escapeHtml(textRemaining) : textRemaining;
+        const escapedRemaining = aiEscapeHtml(textRemaining);
         html += escapedRemaining.replace(/\n/g, '<br>');
     }
 
@@ -179,7 +189,7 @@ function appendChatMessage(sender, text, isHtml = false) {
     } else if (sender === 'ai') {
         contentHtml = renderAiFormattedText(text);
     } else {
-        contentHtml = typeof escapeHtml === 'function' ? escapeHtml(text) : text;
+        contentHtml = aiEscapeHtml(text);
     }
 
     msgDiv.innerHTML = `<div class="msg-bubble">${contentHtml}</div>`;

@@ -469,7 +469,7 @@
     <!-- Banner si falta la clave Gemini -->
     <div class="api-key-banner" id="apiKeyBanner">
         <h4>🔑 Clave Gratuita de Gemini Requerida</h4>
-        <p>Para transcribir el audio y generar el código LaTeX de la clase, ingresa tu clave gratuita de <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--fox-orange);">Google AI Studio</a>:</p>
+        <p>Para transcribir el audio y generar el código LaTeX de la clase, ingresa tu clave gratuita de <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--fox-orange);">Google AI Studio</a>:</p>
         <div class="api-key-input-row">
             <input type="password" id="inputVoiceApiKey" class="input-field" placeholder="Pega tu API Key de Gemini...">
             <button class="btn-action" id="btnSaveKey" style="background:var(--fox-orange); color:#fff; border:none;">Guardar</button>
@@ -490,7 +490,7 @@
                 <div style="display: flex; gap: 10px; align-items: flex-start; background: rgba(255, 255, 255, 0.03); padding: 9px 12px; border-radius: var(--radius-sm); border: 1px solid rgba(255, 255, 255, 0.05);">
                     <div style="font-size: 18px;">🔑</div>
                     <div>
-                        <strong style="color: var(--text-main);">1. Clave de Google Gemini (Gratuita):</strong> Se obtiene en <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color: var(--fox-orange); text-decoration: underline;">Google AI Studio</a>. Se almacena localmente en tu equipo sin intermediarios.
+                        <strong style="color: var(--text-main);">1. Clave de Google Gemini (Gratuita):</strong> Se obtiene en <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style="color: var(--fox-orange); text-decoration: underline;">Google AI Studio</a>. Se almacena localmente en tu equipo sin intermediarios.
                     </div>
                 </div>
 
@@ -614,7 +614,7 @@
             </div>
 
             <div style="display:flex; flex-direction:column; gap:10px;">
-                <a id="btnViewPdf" href="#" target="_blank" class="btn-primary-action" style="text-align:center; text-decoration:none;">
+                <a id="btnViewPdf" href="#" target="_blank" rel="noopener noreferrer" class="btn-primary-action" style="text-align:center; text-decoration:none;">
                     📄 Ver / Descargar PDF de la Clase
                 </a>
                 <a id="btnOpenEditor" href="/" class="btn-action" style="text-align:center; text-decoration:none; justify-content:center;">
@@ -918,10 +918,23 @@
                     document.getElementById('resultProjectName').textContent = `Proyecto creado: ${data.project}`;
                     
                     const btnViewPdf = document.getElementById('btnViewPdf');
-                    if (data.has_pdf && data.pdf_url) {
-                        btnViewPdf.href = data.pdf_url;
+                    const safePdfUrl = (() => {
+                        if (typeof data.pdf_url !== 'string') return '';
+                        const raw = data.pdf_url.trim();
+                        if (!raw || raw.startsWith('//')) return '';
+                        if (raw.startsWith('/')) return raw;
+                        try {
+                            const u = new URL(raw);
+                            return (u.protocol === 'http:' || u.protocol === 'https:') ? u.href : '';
+                        } catch (_) {
+                            return '';
+                        }
+                    })();
+                    if (data.has_pdf && safePdfUrl) {
+                        btnViewPdf.href = safePdfUrl;
                         btnViewPdf.style.display = 'block';
                     } else {
+                        btnViewPdf.href = '#';
                         btnViewPdf.style.display = 'none';
                     }
 

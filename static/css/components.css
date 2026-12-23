@@ -2530,4 +2530,87 @@ button {
     }
 }
 
+/* Home Dashboard Right-Click Project Context Menu */
+.nx-context-menu {
+    position: fixed;
+    z-index: 12000;
+    min-width: 224px;
+    padding: 6px;
+    border-radius: 10px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    backdrop-filter: blur(12px);
+    animation: nxCtxPop 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+    user-select: none;
+}
+
+.nx-context-menu.hidden {
+    display: none !important;
+}
+
+@keyframes nxCtxPop {
+    from { opacity: 0; transform: scale(0.96) translateY(-3px); }
+    to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.nx-ctx-header {
+    padding: 6px 10px 7px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 4px;
+}
+
+.nx-ctx-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 10px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-main);
+    font-size: 12.5px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.1s ease, color 0.1s ease;
+}
+
+.nx-ctx-item:hover {
+    background: color-mix(in srgb, var(--fox-orange) 16%, transparent);
+    color: var(--text-main);
+}
+
+.nx-ctx-item.is-danger {
+    color: var(--error, #EF4444);
+}
+
+.nx-ctx-item.is-danger:hover {
+    background: color-mix(in srgb, var(--error, #EF4444) 16%, transparent);
+    color: var(--error, #EF4444);
+}
+
+.nx-ctx-divider {
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 5px 6px;
+}
+
+[data-theme="light"] .nx-context-menu,
+[data-theme="rabbit"] .nx-context-menu,
+[data-theme="sakura"] .nx-context-menu,
+[data-theme="unicorn"] .nx-context-menu {
+    background: var(--bg-surface);
+    border-color: var(--border-color);
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16);
+}
+
 

@@ -92,7 +92,9 @@ function initProjectSidebar() {
             const filename = await showAppPrompt({
                 title: isEn ? 'New File' : 'Nuevo Archivo',
                 message: isEn ? `Name for new file (e.g. ${exName}, refs.bib):` : `Nombre del nuevo archivo (ej. ${exName}, referencias.bib):`,
-                placeholder: exName
+                placeholder: exName,
+                confirmText: isEn ? 'Create' : 'Crear',
+                cancelText: isEn ? 'Cancel' : 'Cancelar'
             });
             if (!filename || !filename.trim()) return;
             let clean = filename.trim().replace(/\\/g, '/').replace(/\s+/g, '_');
@@ -127,7 +129,7 @@ function initProjectSidebar() {
                 if (data.success) {
                     await loadProjectCode(currentProject, clean);
                 } else {
-                    showToast(data.error || 'Error al crear archivo', 'error');
+                    showToast(data.error || (isEn ? 'Error creating file' : 'Error al crear archivo'), 'error');
                 }
             } catch (err) {
                 showToast(String(err), 'error');
@@ -142,7 +144,9 @@ function initProjectSidebar() {
             const foldername = await showAppPrompt({
                 title: isEn ? 'New Folder' : 'Nueva Carpeta',
                 message: isEn ? 'Name for new folder (e.g. images):' : 'Nombre de la nueva carpeta (ej. imagenes):',
-                placeholder: 'imagenes'
+                placeholder: isEn ? 'images' : 'imagenes',
+                confirmText: isEn ? 'Create' : 'Crear',
+                cancelText: isEn ? 'Cancel' : 'Cancelar'
             });
             if (!foldername || !foldername.trim()) return;
             const clean = foldername.trim().replace(/\\/g, '/').replace(/\s+/g, '_');
@@ -159,7 +163,7 @@ function initProjectSidebar() {
                     saveExpandedFolders();
                     await loadProjectCode(currentProject, currentOpenFile);
                 } else {
-                    showToast(data.error || 'Error al crear carpeta', 'error');
+                    showToast(data.error || (isEn ? 'Error creating folder' : 'Error al crear carpeta'), 'error');
                 }
             } catch (err) {
                 showToast(String(err), 'error');
@@ -225,7 +229,7 @@ async function uploadFileToProject(file, targetFolder = '') {
                 if (data.success) {
                     showToast((currentLanguage === 'en' ? 'Uploaded ' : '¡Subido: ') + file.name, 'success');
                 } else {
-                    showToast(data.error || 'Error uploading file', 'error');
+                    showToast(data.error || (currentLanguage === 'en' ? 'Error uploading file' : 'Error al subir archivo'), 'error');
                 }
             } catch (err) {
                 console.error('Error al subir archivo:', err);
@@ -378,13 +382,14 @@ function renderFileTree(files) {
             folderRow.className = 'file-tree-item folder-item';
             folderRow.dataset.path = nodePath;
 
+            const optsTitle = (typeof currentLanguage !== 'undefined' && currentLanguage === 'en') ? 'Options' : 'Opciones';
             folderRow.innerHTML = `
                 <div class="file-label">
                     <span class="folder-chevron">${sbIcon(isExpanded ? 'chevronDown' : 'chevronRight', 12)}</span>
                     <span class="file-icon">${sbIcon(isExpanded ? 'folderOpen' : 'folder', 14)}</span>
                     <span class="file-name" title="${escapeHtml(node.name)}">${escapeHtml(node.name)}</span>
                 </div>
-                <button class="file-more-btn" title="Opciones">⋮</button>
+                <button class="file-more-btn" title="${optsTitle}">⋮</button>
             `;
 
             // Drag and Drop para carpetas
@@ -498,6 +503,7 @@ function renderFileTree(files) {
             else if (isImageFile(node.name)) icon = sbIcon('image', 14);
             else if (['sty', 'cls'].includes(ext)) icon = sbIcon('settings', 14);
 
+            const optsTitle = (typeof currentLanguage !== 'undefined' && currentLanguage === 'en') ? 'Options' : 'Opciones';
             const isMainRootFile = (nodePath === 'main.tex' || nodePath === 'main.typ');
             fileRow.innerHTML = `
                 <div class="file-label">
@@ -505,7 +511,7 @@ function renderFileTree(files) {
                     <span class="file-icon">${icon}</span>
                     <span class="file-name" title="${escapeHtml(nodePath)}">${escapeHtml(node.name)}</span>
                 </div>
-                ${!isMainRootFile ? `<button class="file-more-btn" title="Opciones">⋮</button>` : ''}
+                ${!isMainRootFile ? `<button class="file-more-btn" title="${optsTitle}">⋮</button>` : ''}
             `;
 
             // Drag and Drop para archivos
@@ -593,7 +599,9 @@ function openFolderContextMenu(folder, event) {
         const fname = await showAppPrompt({
             title: isEn ? 'New File' : 'Nuevo Archivo',
             message: isEn ? `New file name in ${folder.name}/:` : `Nombre del nuevo archivo en ${folder.name}/:`,
-            placeholder: exPlaceholder
+            placeholder: exPlaceholder,
+            confirmText: isEn ? 'Create' : 'Crear',
+            cancelText: isEn ? 'Cancel' : 'Cancelar'
         });
         if (!fname || !fname.trim()) return;
         let clean = fname.trim().replace(/\s+/g, '_');
@@ -626,7 +634,9 @@ function openFolderContextMenu(folder, event) {
         const subname = await showAppPrompt({
             title: isEn ? 'New Subfolder' : 'Nueva Subcarpeta',
             message: isEn ? `New subfolder in ${folder.name}/:` : `Nombre de la subcarpeta en ${folder.name}/:`,
-            placeholder: 'secciones'
+            placeholder: isEn ? 'sections' : 'secciones',
+            confirmText: isEn ? 'Create' : 'Crear',
+            cancelText: isEn ? 'Cancel' : 'Cancelar'
         });
         if (!subname || !subname.trim()) return;
         const clean = subname.trim().replace(/\s+/g, '_');
@@ -644,7 +654,7 @@ function openFolderContextMenu(folder, event) {
                 saveExpandedFolders();
                 await loadProjectCode(currentProject, currentOpenFile);
             } else {
-                showToast(data.error || 'Error al crear subcarpeta', 'error');
+                showToast(data.error || (isEn ? 'Error creating subfolder' : 'Error al crear subcarpeta'), 'error');
             }
         } catch (err) { showToast(String(err), 'error'); }
     };
@@ -680,7 +690,7 @@ function openFolderContextMenu(folder, event) {
                 saveExpandedFolders();
                 await loadProjectCode(currentProject, currentOpenFile);
             } else {
-                showToast(data.error || 'Error al renombrar carpeta', 'error');
+                showToast(data.error || (isEn ? 'Error renaming folder' : 'Error al renombrar carpeta'), 'error');
             }
         } catch (err) { showToast(String(err), 'error'); }
     };
@@ -695,7 +705,8 @@ function openFolderContextMenu(folder, event) {
         const ok = await showAppConfirm({
             title: isEn ? 'Delete Folder' : 'Eliminar Carpeta',
             message: isEn ? `Are you sure you want to delete folder "${folder.name}" and all its contents?` : `¿Estás seguro de que deseas eliminar la carpeta "${folder.name}" y todos sus contenidos?`,
-            confirmText: isEn ? 'Delete' : 'Eliminar'
+            confirmText: isEn ? 'Delete' : 'Eliminar',
+            cancelText: isEn ? 'Cancel' : 'Cancelar'
         });
         if (!ok) return;
         try {
@@ -716,7 +727,7 @@ function openFolderContextMenu(folder, event) {
                 }
                 await loadProjectCode(currentProject, currentOpenFile);
             } else {
-                showToast(data.error || 'Error al eliminar carpeta', 'error');
+                showToast(data.error || (isEn ? 'Error deleting folder' : 'Error al eliminar carpeta'), 'error');
             }
         } catch (err) { showToast(String(err), 'error'); }
     };
@@ -779,10 +790,10 @@ function openFileContextMenu(file, event) {
                 if (currentOpenFile === filePath) currentOpenFile = updatedPath;
                 await loadProjectCode(currentProject, currentOpenFile);
             } else {
-                showToast(data.error || 'Error al renombrar archivo', 'error');
+                showToast(data.error || (isEn ? 'Error renaming file' : 'Error al renombrar archivo'), 'error');
             }
         } catch (err) {
-            showToast('Error de conexión al renombrar', 'error');
+            showToast(isEn ? 'Connection error while renaming' : 'Error de conexión al renombrar', 'error');
         }
     };
 
@@ -805,7 +816,8 @@ function openFileContextMenu(file, event) {
         const ok = await showAppConfirm({
             title: isEn ? 'Delete File' : 'Eliminar Archivo',
             message: isEn ? `Are you sure you want to delete "${file.name}"?` : `¿Estás seguro de que deseas eliminar "${file.name}"?`,
-            confirmText: isEn ? 'Delete' : 'Eliminar'
+            confirmText: isEn ? 'Delete' : 'Eliminar',
+            cancelText: isEn ? 'Cancel' : 'Cancelar'
         });
         if (!ok) return;
         try {
@@ -822,10 +834,10 @@ function openFileContextMenu(file, event) {
                 if (currentOpenFile === filePath) currentOpenFile = (typeof isTypstProject === 'function' && isTypstProject()) ? 'main.typ' : 'main.tex';
                 await loadProjectCode(currentProject, currentOpenFile);
             } else {
-                showToast(data.error || 'Error al eliminar archivo', 'error');
+                showToast(data.error || (isEn ? 'Error deleting file' : 'Error al eliminar archivo'), 'error');
             }
         } catch (err) {
-            showToast('Error de conexión al eliminar', 'error');
+            showToast(isEn ? 'Connection error while deleting' : 'Error de conexión al eliminar', 'error');
         }
     };
 
@@ -859,19 +871,20 @@ function showImagePreviewModal(filename) {
         document.body.appendChild(modal);
     }
 
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
     modal.innerHTML = `
         <div class="modal-content" style="max-width: 480px; text-align: center;">
             <div class="modal-header">
                 <h3>${sbIcon('image', 16)} ${escapeHtml(filename)}</h3>
-                <button class="modal-close" id="btnCloseImgPrev">&times;</button>
+                <button class="modal-close" id="btnCloseImgPrev" title="${isEn ? 'Close' : 'Cerrar'}">&times;</button>
             </div>
             <div class="modal-body" style="padding: 16px;">
                 <div style="background: #090a0d; border: 1px solid var(--border-color); border-radius: 8px; padding: 12px; margin-bottom: 14px; display: flex; justify-content: center; align-items: center; min-height: 180px; max-height: 300px; overflow: hidden;">
                     <img src="${assetUrl}" alt="${escapeHtml(filename)}" style="max-width: 100%; max-height: 270px; object-fit: contain; border-radius: 4px;">
                 </div>
                 <div style="display: flex; gap: 8px; justify-content: center;">
-                    <button class="btn-primary" id="btnInsertFigureDoc" style="display:inline-flex;align-items:center;gap:6px;">${sbIcon('plus', 14)} Insertar en Documento</button>
-                    <button class="btn-secondary" id="btnCopyFigureCode" style="display:inline-flex;align-items:center;gap:6px;">${sbIcon('copy', 14)} Copiar Código</button>
+                    <button class="btn-primary" id="btnInsertFigureDoc" style="display:inline-flex;align-items:center;gap:6px;">${sbIcon('plus', 14)} ${isEn ? 'Insert into Document' : 'Insertar en Documento'}</button>
+                    <button class="btn-secondary" id="btnCopyFigureCode" style="display:inline-flex;align-items:center;gap:6px;">${sbIcon('copy', 14)} ${isEn ? 'Copy Code' : 'Copiar Código'}</button>
                 </div>
             </div>
         </div>
@@ -890,9 +903,12 @@ function showImagePreviewModal(filename) {
             }
             insertAtCursor('\n' + snippet + '\n');
             modal.classList.add('hidden');
-            editorStatus.innerHTML = `Figura "${escapeHtml(filename)}" insertada en el código ${sbIcon('check', 12, 'nx-icon-ok')}`;
+            editorStatus.innerHTML = (isEn ? `Figure "${escapeHtml(filename)}" inserted into code ` : `Figura "${escapeHtml(filename)}" insertada en el código `) + sbIcon('check', 12, 'nx-icon-ok');
             editorStatus.style.color = '#10B981';
-            setTimeout(() => { editorStatus.innerHTML = `Guardado automático ${sbIcon('check', 12, 'nx-icon-ok')}`; }, 2500);
+            setTimeout(() => {
+                const enNow = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+                editorStatus.innerHTML = `<span data-i18n="status_auto_saved">${enNow ? 'Auto-saved' : 'Guardado automático'}</span> ${sbIcon('check', 12, 'nx-icon-ok')}`;
+            }, 2500);
         };
     }
 
@@ -911,43 +927,86 @@ function showImagePreviewModal(filename) {
     }
 }
 
-// Live Parser del Esquema del Documento (File outline)
-function parseDocumentOutline(latexCode) {
-    const list = document.getElementById('outlineTreeList');
-    const badge = document.getElementById('outlineCountBadge');
-    if (!list) return;
+// Live Multi-File Parser del Esquema del Documento (LaTeX + Typst)
+let _outlineFetchTimer = null;
+let _outlineReqSeq = 0;
 
-    const isTypst = typeof isTypstProject === 'function' && isTypstProject();
-    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
-    const emptyHint = isTypst
-        ? (isEn ? 'No headings found yet (= Heading)' : 'No hay secciones aún (= Título)')
-        : (i18n[currentLanguage]?.outline_empty || 'No hay secciones aún (\\section{...})');
+function normalizeOutlinePath(p) {
+    return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').trim();
+}
 
-    if (!latexCode || !latexCode.trim()) {
-        list.innerHTML = `<p class="text-muted outline-empty">${emptyHint}</p>`;
-        if (badge) badge.innerText = '0';
-        return;
-    }
+function getOutlineBasename(p) {
+    const norm = normalizeOutlinePath(p);
+    const parts = norm.split('/');
+    return parts[parts.length - 1] || norm;
+}
 
-    const lines = latexCode.split('\n');
-    const headingRegex = /\\(part|chapter|section|subsection|subsubsection)\*?\s*\{([^}]+)\}/;
+function parseLocalOutline(code, isTypst, activeFile) {
+    const headings = [];
+    if (!code || !code.trim()) return headings;
+
+    const lines = code.split('\n');
+    const latexHeadingRegex = /\\(part|chapter|section|subsection|subsubsection)\*?\s*\{([^}]+)\}/;
     const typstHeadingRegex = /^(=+)\s+(.+)$/;
 
-    const headings = [];
     let chapCount = 0;
     let secCount = 0;
     let subsecCount = 0;
     let subsubsecCount = 0;
+    let inTypstBlockComment = false;
+    let inTypstFence = false;
+    let typstFenceChar = '';
+    let typstFenceLen = 0;
 
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
         const trimmed = line.trim();
+
         if (isTypst) {
-            if (trimmed.startsWith('//')) continue;
-            const tMatch = typstHeadingRegex.exec(trimmed);
+            // Skip fenced code blocks (``` or ~~~)
+            const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+            if (fenceMatch) {
+                const marker = fenceMatch[1];
+                if (!inTypstFence) {
+                    inTypstFence = true;
+                    typstFenceChar = marker[0];
+                    typstFenceLen = marker.length;
+                } else if (marker[0] === typstFenceChar && marker.length >= typstFenceLen && trimmed === marker) {
+                    inTypstFence = false;
+                    typstFenceChar = '';
+                    typstFenceLen = 0;
+                }
+                continue;
+            }
+            if (inTypstFence) continue;
+
+            // Strip /* ... */ block comments and track multi-line comment state
+            let scan = line;
+            if (inTypstBlockComment) {
+                const closeIdx = scan.indexOf('*/');
+                if (closeIdx === -1) continue;
+                scan = scan.slice(closeIdx + 2);
+                inTypstBlockComment = false;
+            }
+            while (scan.includes('/*')) {
+                const openIdx = scan.indexOf('/*');
+                const closeIdx = scan.indexOf('*/', openIdx + 2);
+                if (closeIdx === -1) {
+                    scan = scan.slice(0, openIdx);
+                    inTypstBlockComment = true;
+                    break;
+                }
+                scan = scan.slice(0, openIdx) + scan.slice(closeIdx + 2);
+            }
+
+            const cleaned = scan.trim();
+            if (!cleaned || cleaned.startsWith('//')) continue;
+
+            const tMatch = typstHeadingRegex.exec(cleaned);
             if (tMatch) {
                 const depth = tMatch[1].length;
-                const title = tMatch[2].replace(/<[^>]+>\s*$/, '').trim();
+                const rawTitle = tMatch[2].replace(/\s*\/\/.*$/, '').replace(/<[^>]+>\s*$/, '').trim();
+                if (!rawTitle) continue;
                 let type = 'section';
                 let num = '';
                 if (depth === 1) {
@@ -966,13 +1025,15 @@ function parseDocumentOutline(latexCode) {
                     subsubsecCount++;
                     num = `${secCount || 1}.${subsecCount || 1}.${subsubsecCount}. `;
                 }
-                headings.push({ type, title, num, line: i + 1 });
+                headings.push({ type, title: rawTitle, num, line: i + 1, file: activeFile });
             }
             continue;
         }
-        if (trimmed.startsWith('%')) continue;
 
-        const match = headingRegex.exec(line);
+        // LaTeX: skip commented lines (allow escaped \%)
+        if (trimmed.startsWith('%')) continue;
+        const uncommented = line.replace(/(^|[^\\])%.*$/, '$1');
+        const match = latexHeadingRegex.exec(uncommented);
         if (match) {
             const type = match[1];
             const title = match[2].trim();
@@ -984,10 +1045,12 @@ function parseDocumentOutline(latexCode) {
                     chapCount++;
                     secCount = 0;
                     subsecCount = 0;
+                    subsubsecCount = 0;
                     num = `${chapCount}. `;
                 } else if (type === 'section') {
                     secCount++;
                     subsecCount = 0;
+                    subsubsecCount = 0;
                     num = chapCount > 0 ? `${chapCount}.${secCount}. ` : `${secCount}. `;
                 } else if (type === 'subsection') {
                     subsecCount++;
@@ -999,16 +1062,71 @@ function parseDocumentOutline(latexCode) {
                 }
             }
 
-            headings.push({
-                type,
-                title,
-                num,
-                line: i + 1
-            });
+            headings.push({ type, title, num, line: i + 1, file: activeFile });
         }
     }
 
-    if (badge) badge.innerText = headings.length;
+    return headings;
+}
+
+function normalizeServerHeadings(rawItems, fallbackFile) {
+    if (!Array.isArray(rawItems)) return [];
+    let chapCount = 0;
+    let secCount = 0;
+    let subsecCount = 0;
+    let subsubsecCount = 0;
+
+    return rawItems.map((item) => {
+        const levelVal = Number(item.level || item.depth || 0);
+        let type = String(item.type || item.kind || '').toLowerCase();
+        if (!['part', 'chapter', 'section', 'subsection', 'subsubsection'].includes(type)) {
+            if (levelVal === 0) type = 'part';
+            else if (levelVal === 1) type = 'section';
+            else if (levelVal === 2) type = 'subsection';
+            else type = 'subsubsection';
+        }
+        const title = String(item.title || item.text || '').trim();
+        const line = Number(item.line) || 1;
+        const file = normalizeOutlinePath(item.file || item.source_file || item.path || fallbackFile);
+        const isStarred = Boolean(item.starred);
+
+        let num = '';
+        if (typeof item.num === 'string' && item.num.trim()) {
+            num = item.num.endsWith(' ') ? item.num : item.num + ' ';
+        } else if (typeof item.number === 'string' && item.number.trim()) {
+            num = item.number.endsWith(' ') ? item.number : item.number + ' ';
+        } else if (!isStarred) {
+            if (type === 'chapter') {
+                chapCount++;
+                secCount = 0;
+                subsecCount = 0;
+                subsubsecCount = 0;
+                num = `${chapCount}. `;
+            } else if (type === 'section') {
+                secCount++;
+                subsecCount = 0;
+                subsubsecCount = 0;
+                num = chapCount > 0 ? `${chapCount}.${secCount}. ` : `${secCount}. `;
+            } else if (type === 'subsection') {
+                subsecCount++;
+                subsubsecCount = 0;
+                num = chapCount > 0 ? `${chapCount}.${secCount}.${subsecCount}. ` : `${secCount}.${subsecCount}. `;
+            } else if (type === 'subsubsection') {
+                subsubsecCount++;
+                num = chapCount > 0 ? `${chapCount}.${secCount}.${subsecCount}.${subsubsecCount}. ` : `${secCount}.${subsecCount}.${subsubsecCount}. `;
+            }
+        }
+
+        return { type, title, num, line, file };
+    }).filter(h => h.title);
+}
+
+function renderOutlineItems(headings, emptyHint, activeFileNorm) {
+    const list = document.getElementById('outlineTreeList');
+    const badge = document.getElementById('outlineCountBadge');
+    if (!list) return;
+
+    if (badge) badge.innerText = String(headings.length);
 
     if (headings.length === 0) {
         list.innerHTML = `<p class="text-muted outline-empty">${emptyHint}</p>`;
@@ -1016,24 +1134,93 @@ function parseDocumentOutline(latexCode) {
     }
 
     list.innerHTML = '';
-    headings.forEach(h => {
+    headings.forEach((h) => {
         const item = document.createElement('div');
-        item.className = `outline-tree-item level-${h.type}`;
-        item.title = `Línea ${h.line}: ${h.title} (clic para ir)`;
+        const itemFileNorm = normalizeOutlinePath(h.file || activeFileNorm);
+        const isOtherFile = Boolean(itemFileNorm && activeFileNorm && itemFileNorm !== activeFileNorm);
+        item.className = `outline-tree-item level-${h.type}` + (isOtherFile ? ' has-file-badge' : '');
+        const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+        item.title = isOtherFile
+            ? `${itemFileNorm}:${h.line} — ${h.title}`
+            : (isEn ? `Line ${h.line}: ${h.title} (click to jump)` : `Línea ${h.line}: ${h.title} (clic para ir)`);
 
-        let arrow = '';
-        if (h.type === 'section' || h.type === 'chapter') arrow = `<span class="outline-arrow">${sbIcon('chevronDown', 11)}</span>`;
-        else arrow = '<span class="outline-arrow"></span>';
+        const arrow = (h.type === 'section' || h.type === 'chapter')
+            ? `<span class="outline-arrow">${sbIcon('chevronDown', 11)}</span>`
+            : '<span class="outline-arrow"></span>';
+        const fileBadge = isOtherFile
+            ? `<span class="outline-file-badge" title="${escapeHtml(itemFileNorm)}">${escapeHtml(getOutlineBasename(itemFileNorm))}</span>`
+            : '';
 
         item.innerHTML = `
             ${arrow}
             ${h.num ? `<span class="outline-num">${escapeHtml(h.num)}</span>` : ''}
             <span class="outline-text">${escapeHtml(h.title)}</span>
+            ${fileBadge}
         `;
 
-        item.onclick = () => jumpToLine(h.line);
+        item.onclick = async () => {
+            if (isOtherFile && typeof loadProjectCode === 'function' && typeof currentProject !== 'undefined' && currentProject) {
+                await loadProjectCode(currentProject, itemFileNorm);
+                requestAnimationFrame(() => {
+                    setTimeout(() => jumpToLine(h.line), 35);
+                });
+            } else {
+                jumpToLine(h.line);
+            }
+        };
         list.appendChild(item);
     });
+}
+
+function parseDocumentOutline(latexCode) {
+    const list = document.getElementById('outlineTreeList');
+    if (!list) return;
+
+    const activeFile = normalizeOutlinePath(typeof currentOpenFile !== 'undefined' && currentOpenFile ? currentOpenFile : '');
+    const isTypst = (typeof isTypstProject === 'function' && isTypstProject()) || activeFile.toLowerCase().endsWith('.typ');
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    const emptyHint = isTypst
+        ? (isEn ? 'No headings found yet (= Heading)' : 'No hay secciones aún (= Título)')
+        : (i18n[currentLanguage]?.outline_empty || 'No hay secciones aún (\\section{...})');
+
+    // 1. Instant local fallback render (Typst + LaTeX)
+    const localHeadings = parseLocalOutline(latexCode || '', isTypst, activeFile);
+    renderOutlineItems(localHeadings, emptyHint, activeFile);
+
+    // 2. Debounced multi-file backend outline fetch
+    if (typeof currentProject === 'undefined' || !currentProject) return;
+    if (_outlineFetchTimer) clearTimeout(_outlineFetchTimer);
+
+    const reqId = ++_outlineReqSeq;
+    const projSnapshot = currentProject;
+    const fileSnapshot = activeFile || (isTypst ? 'main.typ' : 'main.tex');
+
+    _outlineFetchTimer = setTimeout(async () => {
+        try {
+            const url = `/api/project/outline?name=${encodeURIComponent(projSnapshot)}&file=${encodeURIComponent(fileSnapshot)}`;
+            const res = await fetch(url);
+            if (!res.ok) return;
+            const data = await res.json();
+            if (reqId !== _outlineReqSeq) return;
+            if (typeof currentProject === 'undefined' || currentProject !== projSnapshot) return;
+
+            const rawList = Array.isArray(data)
+                ? data
+                : (data && data.success && Array.isArray(data.headings)
+                    ? data.headings
+                    : (data && Array.isArray(data.items) ? data.items : null));
+
+            if (rawList && rawList.length > 0) {
+                const normalized = normalizeServerHeadings(rawList, fileSnapshot);
+                if (normalized.length > 0) {
+                    const liveFile = normalizeOutlinePath(typeof currentOpenFile !== 'undefined' ? currentOpenFile : fileSnapshot);
+                    renderOutlineItems(normalized, emptyHint, liveFile);
+                }
+            }
+        } catch (_) {
+            // Backend endpoint unavailable or offline — local fallback stays active
+        }
+    }, 220);
 }
 
 function jumpToLine(lineNumber) {

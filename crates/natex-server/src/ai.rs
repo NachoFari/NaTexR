@@ -435,6 +435,8 @@ pub async fn process_voice_dictation(
         engine: target_engine,
         latex_compiler: LatexCompiler::Auto,
         tags: Vec::new(),
+        auto_resolved_engine: None,
+        auto_probe_count: 0,
     };
     meta.save(&proj_dir)
         .map_err(|e| format!("No se pudo guardar .natex.json: {e}"))?;

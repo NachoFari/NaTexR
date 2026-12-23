@@ -168,7 +168,9 @@ async function loadProjects() {
             opt.textContent = `${lockedProject.replace(/_/g, ' ')} (Shared)`;
             projectSelect.appendChild(opt);
             projectSelect.disabled = true;
-            projectSelect.title = 'Proyecto compartido por el anfitrión (Modo Colaborativo)';
+            projectSelect.title = (typeof currentLanguage !== 'undefined' && currentLanguage === 'en')
+                ? 'Project shared by host (Collaborative Mode)'
+                : 'Proyecto compartido por el anfitrión (Modo Colaborativo)';
             currentProject = lockedProject;
             if (typeof loadProject === 'function') {
                 await loadProject(currentProject);
@@ -547,6 +549,14 @@ function renderDashboardProjects(projectsList) {
             updateDashboardPreview(p);
         };
         tr.ondblclick = () => openProjectInEditor(p.name);
+        tr.oncontextmenu = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            dashboardSelectedProjectName = p.name;
+            tbody.querySelectorAll('.project-row').forEach(r => r.classList.toggle('is-selected', r === tr));
+            updateDashboardPreview(p);
+            openProjectContextMenu(p, ev.clientX, ev.clientY);
+        };
 
         tr.querySelectorAll('.proj-tag-chip').forEach(chip => {
             chip.onclick = (ev) => {
@@ -756,12 +766,12 @@ function exportProjectZip(projName) {
 async function importProjectZipFile(file) {
     if (!file) return;
     const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
-    const defaultName = file.name.replace(/\.zip$/i, '').replace(/\s+/g, '_') || 'Proyecto_Importado';
+    const defaultName = file.name.replace(/\.zip$/i, '').replace(/\s+/g, '_') || (isEn ? 'Imported_Project' : 'Proyecto_Importado');
     const projName = await showAppPrompt({
         title: isEn ? `${dashIcon('zip', 16)} Import Project (.zip)` : `${dashIcon('zip', 16)} Importar Proyecto (.zip)`,
         message: isEn ? 'Name for the imported project:' : 'Nombre para el proyecto importado:',
         defaultValue: defaultName,
-        placeholder: 'Proyecto_Overleaf',
+        placeholder: isEn ? 'Overleaf_Project' : 'Proyecto_Overleaf',
         confirmText: isEn ? 'Import' : 'Importar',
         cancelText: isEn ? 'Cancel' : 'Cancelar'
     });
@@ -819,22 +829,28 @@ async function importProjectZipFile(file) {
 }
 
 const TEMPLATE_META_CATALOG = {
-    'poster_congreso_a0': { icon: 'megaphone', name: 'Póster Congreso A0 (3 Col)', engine: 'latex' },
-    'poster_academico_a3': { icon: 'image', name: 'Póster Académico A3 (2 Col)', engine: 'latex' },
-    'presentacion_slides': { icon: 'presentation', name: 'Presentación Slides (PPT 16:9)', engine: 'latex' },
-    'informe_laboratorio': { icon: 'fileText', name: 'Informe Técnico y Lab', engine: 'latex' },
-    'paper_1col': { icon: 'fileTex', name: 'Paper Científico (1 Columna)', engine: 'latex' },
-    'paper_2col': { icon: 'flask', name: 'Paper Científico IEEE (2 Col)', engine: 'latex' },
-    'tesis_universitaria': { icon: 'graduation', name: 'Tesis y Memoria de Título', engine: 'latex' },
-    'curriculum_vitae': { icon: 'briefcase', name: 'Curriculum Vitae (CV)', engine: 'latex' },
-    'guia_examen': { icon: 'editor', name: 'Examen y Guía Ejercicios', engine: 'latex' },
-    'cheat_sheet_formulas': { icon: 'math', name: 'Cheat Sheet / Fórmulas (3 Col)', engine: 'latex' },
-    'typst_paper': { icon: 'bolt', name: 'Paper Académico (Typst)', engine: 'typst' },
-    'typst_informe': { icon: 'fileTyp', name: 'Informe Técnico (Typst)', engine: 'typst' },
-    'typst_slides': { icon: 'presentation', name: 'Presentación Moderna (Typst)', engine: 'typst' },
-    'typst_cv': { icon: 'briefcase', name: 'Curriculum Vitae (Typst)', engine: 'typst' },
-    'typst_cheat_sheet': { icon: 'math', name: 'Formulario / Cheat Sheet (Typst)', engine: 'typst' }
+    'poster_congreso_a0': { icon: 'megaphone', name: 'Póster Congreso A0 (3 Col)', name_en: 'Conference Poster A0 (3 Col)', engine: 'latex' },
+    'poster_academico_a3': { icon: 'image', name: 'Póster Académico A3 (2 Col)', name_en: 'Academic Poster A3 (2 Col)', engine: 'latex' },
+    'presentacion_slides': { icon: 'presentation', name: 'Presentación Slides (PPT 16:9)', name_en: 'Slide Presentation (PPT 16:9)', engine: 'latex' },
+    'informe_laboratorio': { icon: 'fileText', name: 'Informe Técnico y Lab', name_en: 'Technical & Lab Report', engine: 'latex' },
+    'paper_1col': { icon: 'fileTex', name: 'Paper Científico (1 Columna)', name_en: 'Scientific Paper (1 Column)', engine: 'latex' },
+    'paper_2col': { icon: 'flask', name: 'Paper Científico IEEE (2 Col)', name_en: 'IEEE Scientific Paper (2 Col)', engine: 'latex' },
+    'tesis_universitaria': { icon: 'graduation', name: 'Tesis y Memoria de Título', name_en: 'University Thesis / Dissertation', engine: 'latex' },
+    'curriculum_vitae': { icon: 'briefcase', name: 'Curriculum Vitae (CV)', name_en: 'Curriculum Vitae (CV)', engine: 'latex' },
+    'guia_examen': { icon: 'editor', name: 'Examen y Guía Ejercicios', name_en: 'Exam & Problem Set', engine: 'latex' },
+    'cheat_sheet_formulas': { icon: 'math', name: 'Cheat Sheet / Fórmulas (3 Col)', name_en: 'Formula Cheat Sheet (3 Col)', engine: 'latex' },
+    'typst_paper': { icon: 'bolt', name: 'Paper Académico (Typst)', name_en: 'Academic Paper (Typst)', engine: 'typst' },
+    'typst_informe': { icon: 'fileTyp', name: 'Informe Técnico (Typst)', name_en: 'Technical Report (Typst)', engine: 'typst' },
+    'typst_slides': { icon: 'presentation', name: 'Presentación Moderna (Typst)', name_en: 'Modern Slides (Typst)', engine: 'typst' },
+    'typst_cv': { icon: 'briefcase', name: 'Curriculum Vitae (Typst)', name_en: 'Curriculum Vitae (Typst)', engine: 'typst' },
+    'typst_cheat_sheet': { icon: 'math', name: 'Formulario / Cheat Sheet (Typst)', name_en: 'Formula Cheat Sheet (Typst)', engine: 'typst' }
 };
+
+function getTemplateDisplayName(meta, fallbackName) {
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    if (!meta) return fallbackName || '';
+    return isEn ? (meta.name_en || meta.name || fallbackName) : (meta.name || fallbackName);
+}
 
 async function populateNewProjectTemplates(engine) {
     const sel = document.getElementById('newProjectTemplateSelect');
@@ -866,7 +882,7 @@ async function populateNewProjectTemplates(engine) {
             const meta = TEMPLATE_META_CATALOG[t.id] || { icon: 'fileGeneric', name: t.name };
             const opt = document.createElement('option');
             opt.value = t.id;
-            opt.textContent = meta.name;
+            opt.textContent = getTemplateDisplayName(meta, t.name);
             grp.appendChild(opt);
         });
         sel.appendChild(grp);
@@ -892,7 +908,8 @@ async function openNewProjectModal(defaultEngine = 'latex') {
 
     const nameInput = document.getElementById('newProjectNameInput');
     if (nameInput) {
-        nameInput.value = 'Mi_Nuevo_Proyecto';
+        const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+        nameInput.value = isEn ? 'My_New_Project' : 'Mi_Nuevo_Proyecto';
     }
 
     document.querySelectorAll('#newProjectEngineCards .engine-choice-card').forEach(card => {
@@ -916,8 +933,8 @@ async function saveAsTemplatePrompt() {
     const name = await showAppPrompt({
         title: isEn ? `${dashIcon('star', 16)} Save as Template` : `${dashIcon('star', 16)} Guardar como Plantilla`,
         message: isEn ? 'Name for your custom template:' : 'Nombre para tu plantilla personalizada:',
-        defaultValue: (typeof currentProject !== 'undefined' ? currentProject : 'Mi_Proyecto') + '_Plantilla',
-        placeholder: 'Mi_Plantilla',
+        defaultValue: (typeof currentProject !== 'undefined' ? currentProject : (isEn ? 'My_Project' : 'Mi_Proyecto')) + (isEn ? '_Template' : '_Plantilla'),
+        placeholder: isEn ? 'My_Template' : 'Mi_Plantilla',
         confirmText: isEn ? 'Save' : 'Guardar',
         cancelText: isEn ? 'Cancel' : 'Cancelar'
     });
@@ -931,7 +948,11 @@ async function saveAsTemplatePrompt() {
     if (data.success) {
         if (typeof editorStatus !== 'undefined' && editorStatus) {
             editorStatus.innerText = isEn ? 'Template saved' : 'Plantilla guardada';
-            setTimeout(() => { editorStatus.innerText = 'Guardado automático'; }, 2000);
+            setTimeout(() => {
+                const enNow = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+                const checkIcon = typeof window.natexIcon === 'function' ? window.natexIcon('check', 12, 'nx-icon-ok') : '';
+                editorStatus.innerHTML = `<span data-i18n="status_auto_saved">${enNow ? 'Auto-saved' : 'Guardado automático'}</span> ${checkIcon}`;
+            }, 2000);
         }
         if (typeof showToast === 'function') {
             showToast(isEn ? 'Template saved successfully!' : '¡Plantilla guardada con éxito!', 'success');
@@ -960,7 +981,7 @@ function renderTemplatesModalLists() {
                 card.innerHTML = `
                     <span class="engine-badge engine-${eng} template-card-badge">${eng === 'typst' ? 'Typst' : 'LaTeX'}</span>
                     <div class="template-icon">${dashIcon(meta.icon, 22)}</div>
-                    <div class="template-title">${meta.name}</div>
+                    <div class="template-title">${getTemplateDisplayName(meta, t.name)}</div>
                 `;
                 card.onclick = () => applyTemplate(t.id, eng);
                 builtInDiv.appendChild(card);
@@ -1009,12 +1030,12 @@ async function applyTemplate(templateId, templateEngine = null) {
 
     // Regla de Oro: Si venimos desde el Home Dashboard, SIEMPRE creamos un documento/proyecto nuevo
     if (templatesModalSource === 'home') {
-        const defaultName = (templateId || 'Mi_Documento').replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()).replace(/\s+/g, '_');
+        const defaultName = (templateId || (isEn ? 'My_Document' : 'Mi_Documento')).replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()).replace(/\s+/g, '_');
         const projName = await showAppPrompt({
             title: isEn ? `${dashIcon('template', 16)} New Document from Template` : `${dashIcon('template', 16)} Nuevo Documento desde Plantilla`,
             message: isEn ? 'Enter a name for your new project:' : 'Introduce un nombre para tu nuevo proyecto:',
             defaultValue: defaultName,
-            placeholder: 'Mi_Proyecto',
+            placeholder: isEn ? 'My_Project' : 'Mi_Proyecto',
             confirmText: isEn ? 'Create' : 'Crear',
             cancelText: isEn ? 'Cancel' : 'Cancelar'
         });
@@ -1043,7 +1064,7 @@ async function applyTemplate(templateId, templateEngine = null) {
                 }
             } else {
                 if (typeof showToast === 'function') {
-                    showToast(data.error || 'Error al crear proyecto', 'error');
+                    showToast(data.error || (isEn ? 'Error creating project' : 'Error al crear proyecto'), 'error');
                 }
             }
         } catch (err) {
@@ -1093,7 +1114,7 @@ async function applyTemplate(templateId, templateEngine = null) {
             }
         } else {
             if (typeof showToast === 'function') {
-                showToast(data.error || 'Error al aplicar plantilla', 'error');
+                showToast(data.error || (isEn ? 'Error applying template' : 'Error al aplicar plantilla'), 'error');
             }
         }
     } catch (err) {
@@ -1338,7 +1359,8 @@ function initDashboard() {
                     compileDocument({ live: false });
                 }
             } else if (typeof showToast === 'function') {
-                showToast(data.error || 'Error al crear proyecto', 'error');
+                const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+                showToast(data.error || (isEn ? 'Error creating project' : 'Error al crear proyecto'), 'error');
             }
         } catch (err) {
             if (typeof showToast === 'function') {
@@ -1356,11 +1378,280 @@ function initDashboard() {
             }
         };
     }
+
+    ensureProjectContextMenu();
+}
+
+// =========================================================================
+// Menú Contextual de Clic Derecho en Proyectos (Inicio)
+// =========================================================================
+let ctxMenuEl = null;
+let ctxMenuProject = null;
+
+function closeProjectContextMenu() {
+    if (ctxMenuEl) ctxMenuEl.classList.add('hidden');
+    ctxMenuProject = null;
+}
+
+function ensureProjectContextMenu() {
+    if (ctxMenuEl) return ctxMenuEl;
+    const menu = document.createElement('div');
+    menu.id = 'dashboardContextMenu';
+    menu.className = 'nx-context-menu hidden';
+    menu.setAttribute('role', 'menu');
+    document.body.appendChild(menu);
+
+    document.addEventListener('click', (e) => {
+        if (ctxMenuEl && !ctxMenuEl.classList.contains('hidden') && !ctxMenuEl.contains(e.target)) {
+            closeProjectContextMenu();
+        }
+    });
+    document.addEventListener('contextmenu', (e) => {
+        if (ctxMenuEl && !ctxMenuEl.classList.contains('hidden') && !e.target.closest('.project-row')) {
+            closeProjectContextMenu();
+        }
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeProjectContextMenu();
+    });
+    window.addEventListener('scroll', closeProjectContextMenu, true);
+    window.addEventListener('resize', closeProjectContextMenu);
+
+    ctxMenuEl = menu;
+    return menu;
+}
+
+async function copyTextSafe(text) {
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+            return true;
+        }
+    } catch (_) {}
+    try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return ok;
+    } catch (_) {
+        return false;
+    }
+}
+
+async function renameProjectFromMenu(projName) {
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    const currentDisplay = projName.replace(/_/g, ' ');
+    const nextRaw = typeof showAppPrompt === 'function'
+        ? await showAppPrompt({
+            title: isEn ? 'Rename Project' : 'Renombrar Proyecto',
+            message: isEn ? 'Enter the new name for this project:' : 'Escribe el nuevo nombre para este proyecto:',
+            defaultValue: currentDisplay,
+            placeholder: isEn ? 'Project name' : 'Nombre del proyecto',
+            confirmText: isEn ? 'Rename' : 'Renombrar',
+            cancelText: isEn ? 'Cancel' : 'Cancelar'
+        })
+        : prompt(isEn ? 'New project name:' : 'Nuevo nombre del proyecto:', currentDisplay);
+
+    if (!nextRaw || !nextRaw.trim()) return;
+    try {
+        const res = await fetch('/api/project/rename', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: projName, new_name: nextRaw.trim() })
+        });
+        const data = await res.json();
+        if (data.success) {
+            if (currentProject === projName) currentProject = data.name;
+            dashboardSelectedProjectName = data.name;
+            if (typeof showToast === 'function') {
+                showToast(isEn ? 'Project renamed' : 'Proyecto renombrado', 'success');
+            }
+            await loadProjects();
+        } else if (typeof showToast === 'function') {
+            showToast(data.error || (isEn ? 'Could not rename project' : 'No se pudo renombrar el proyecto'), 'error');
+        }
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(String(err), 'error');
+    }
+}
+
+async function duplicateProjectFromMenu(projName) {
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    try {
+        const res = await fetch('/api/project/duplicate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: projName })
+        });
+        const data = await res.json();
+        if (data.success) {
+            dashboardSelectedProjectName = data.name;
+            if (typeof showToast === 'function') {
+                showToast(
+                    isEn ? `Duplicated as "${data.name.replace(/_/g, ' ')}"` : `Duplicado como "${data.name.replace(/_/g, ' ')}"`,
+                    'success'
+                );
+            }
+            await loadProjects();
+        } else if (typeof showToast === 'function') {
+            showToast(data.error || (isEn ? 'Could not duplicate project' : 'No se pudo duplicar el proyecto'), 'error');
+        }
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(String(err), 'error');
+    }
+}
+
+async function openProjectFolderFromMenu(projName) {
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    try {
+        const res = await fetch('/api/project/open_folder', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: projName })
+        });
+        const data = await res.json();
+        if (!data.success && typeof showToast === 'function') {
+            showToast(data.error || (isEn ? 'Could not open folder' : 'No se pudo abrir la carpeta'), 'error');
+        }
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(String(err), 'error');
+    }
+}
+
+async function copyProjectPathFromMenu(projName) {
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    try {
+        const res = await fetch(`/api/project/path?name=${encodeURIComponent(projName)}`);
+        const data = await res.json();
+        if (data.success && data.path) {
+            const ok = await copyTextSafe(data.path);
+            if (typeof showToast === 'function') {
+                showToast(
+                    ok ? (isEn ? 'Path copied to clipboard' : 'Ruta copiada al portapapeles') : data.path,
+                    ok ? 'success' : 'info'
+                );
+            }
+        } else if (typeof showToast === 'function') {
+            showToast(data.error || (isEn ? 'Could not get path' : 'No se pudo obtener la ruta'), 'error');
+        }
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(String(err), 'error');
+    }
+}
+
+async function deleteProjectFromMenu(projName) {
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    const displayName = projName.replace(/_/g, ' ');
+    const confirmed = typeof showAppConfirm === 'function'
+        ? await showAppConfirm({
+            title: isEn ? 'Delete Project' : 'Eliminar Proyecto',
+            message: isEn
+                ? `Permanently delete "${displayName}" and all its files? This action cannot be undone.`
+                : `¿Eliminar permanentemente "${displayName}" y todos sus archivos? Esta acción no se puede deshacer.`,
+            confirmText: isEn ? 'Delete' : 'Eliminar',
+            cancelText: isEn ? 'Cancel' : 'Cancelar',
+            danger: true
+        })
+        : confirm(isEn ? `Delete "${displayName}"?` : `¿Eliminar "${displayName}"?`);
+
+    if (!confirmed) return;
+    try {
+        const res = await fetch('/api/project/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: projName })
+        });
+        const data = await res.json();
+        if (data.success) {
+            if (dashboardSelectedProjectName === projName) dashboardSelectedProjectName = null;
+            if (currentProject === projName) currentProject = '';
+            if (typeof showToast === 'function') {
+                showToast(isEn ? 'Project deleted' : 'Proyecto eliminado', 'success');
+            }
+            await loadProjects();
+        } else if (typeof showToast === 'function') {
+            showToast(data.error || (isEn ? 'Could not delete project' : 'No se pudo eliminar el proyecto'), 'error');
+        }
+    } catch (err) {
+        if (typeof showToast === 'function') showToast(String(err), 'error');
+    }
+}
+
+function openProjectContextMenu(proj, clientX, clientY) {
+    const menu = ensureProjectContextMenu();
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    ctxMenuProject = proj.name;
+    const displayName = (proj.name || '').replace(/_/g, ' ');
+
+    const items = [
+        { id: 'open', icon: 'external', label: isEn ? 'Open in Editor' : 'Abrir en Editor' },
+        { id: 'rename', icon: 'edit', label: isEn ? 'Rename...' : 'Renombrar...' },
+        { id: 'duplicate', icon: 'copy', label: isEn ? 'Duplicate project' : 'Duplicar proyecto' },
+        { id: 'tags', icon: 'tag', label: isEn ? 'Edit tags...' : 'Editar etiquetas...' },
+        { id: 'zip', icon: 'zip', label: isEn ? 'Export as .zip' : 'Exportar como .zip' },
+        { divider: true },
+        { id: 'folder', icon: 'folderOpen', label: isEn ? 'Open folder in Explorer' : 'Abrir carpeta en Explorador' },
+        { id: 'path', icon: 'clipboard', label: isEn ? 'Copy folder path' : 'Copiar ruta de carpeta' },
+        { divider: true },
+        { id: 'delete', icon: 'trash', label: isEn ? 'Delete project' : 'Eliminar proyecto', danger: true }
+    ];
+
+    menu.innerHTML = `<div class="nx-ctx-header" title="${safeEscHtml(displayName)}">${safeEscHtml(displayName)}</div>` +
+        items.map(it => {
+            if (it.divider) return '<div class="nx-ctx-divider"></div>';
+            return `<button type="button" class="nx-ctx-item${it.danger ? ' is-danger' : ''}" data-action="${it.id}" role="menuitem">${dashIcon(it.icon, 14)}<span>${safeEscHtml(it.label)}</span></button>`;
+        }).join('');
+
+    menu.querySelectorAll('.nx-ctx-item').forEach(btn => {
+        btn.onclick = async () => {
+            const action = btn.getAttribute('data-action');
+            const targetName = ctxMenuProject;
+            closeProjectContextMenu();
+            if (!targetName) return;
+
+            if (action === 'open') {
+                await loadProject(targetName);
+                if (typeof setView === 'function') setView('editor');
+            } else if (action === 'rename') {
+                await renameProjectFromMenu(targetName);
+            } else if (action === 'duplicate') {
+                await duplicateProjectFromMenu(targetName);
+            } else if (action === 'tags') {
+                openProjectTagsModal(targetName);
+            } else if (action === 'zip') {
+                exportProjectZip(targetName);
+            } else if (action === 'folder') {
+                await openProjectFolderFromMenu(targetName);
+            } else if (action === 'path') {
+                await copyProjectPathFromMenu(targetName);
+            } else if (action === 'delete') {
+                await deleteProjectFromMenu(targetName);
+            }
+        };
+    });
+
+    menu.classList.remove('hidden');
+    menu.style.left = '0px';
+    menu.style.top = '0px';
+    const rect = menu.getBoundingClientRect();
+    const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+    const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+    menu.style.left = Math.min(clientX, maxX) + 'px';
+    menu.style.top = Math.min(clientY, maxY) + 'px';
 }
 
 window.openNewProjectModal = openNewProjectModal;
 window.openProjectTagsModal = openProjectTagsModal;
 window.closeProjectTagsModal = closeProjectTagsModal;
+window.renderProjectTagsModal = renderProjectTagsModal;
+window.renderTemplatesModalLists = renderTemplatesModalLists;
+window.populateNewProjectTemplates = populateNewProjectTemplates;
+window.updateDashboardPreview = updateDashboardPreview;
 
 window.dashboardCachedProjects = dashboardCachedProjects;
 window.loadProjects = loadProjects;

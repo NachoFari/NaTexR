@@ -906,6 +906,8 @@ pub fn create_project(
         engine,
         latex_compiler,
         tags: Vec::new(),
+        auto_resolved_engine: None,
+        auto_probe_count: 0,
     };
     meta.save(&proj_dir)?;
     Ok(clean_name)

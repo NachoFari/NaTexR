@@ -461,3 +461,45 @@ html[data-theme] #editorWrapper #editorCodeStack #codeEditor.no-wrap {
 .nx-jump-flash {
     animation: nxJumpFlash 1.2s ease-out forwards !important;
 }
+
+/* ==========================================================================
+   Inline Error & Warning Diagnostics (Zero Caret Drift!)
+   Zero padding, border, margin, or font changes on highlight spans.
+   ========================================================================== */
+.code-highlight-layer .nx-diag-error {
+    text-decoration: underline wavy #ef4444;
+    text-decoration-thickness: 1.4px;
+    text-underline-offset: 2px;
+    background: rgba(239, 68, 68, 0.08);
+}
+
+.code-highlight-layer .nx-diag-warning {
+    text-decoration: underline wavy #f59e0b;
+    text-decoration-thickness: 1.4px;
+    text-underline-offset: 2px;
+    background: rgba(245, 158, 11, 0.09);
+}
+
+#lineNumbers .line-num.has-error {
+    color: #ef4444 !important;
+    background: rgba(239, 68, 68, 0.14);
+    box-shadow: inset 3px 0 0 #ef4444;
+    cursor: pointer;
+    font-weight: 700;
+}
+
+#lineNumbers .line-num.has-warning {
+    color: #f59e0b !important;
+    background: rgba(245, 158, 11, 0.14);
+    box-shadow: inset 3px 0 0 #f59e0b;
+    cursor: pointer;
+    font-weight: 700;
+}
+
+#lineNumbers .line-num.has-error:hover {
+    background: rgba(239, 68, 68, 0.26);
+}
+
+#lineNumbers .line-num.has-warning:hover {
+    background: rgba(245, 158, 11, 0.26);
+}

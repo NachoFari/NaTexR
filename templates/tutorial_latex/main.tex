@@ -1,0 +1,56 @@
+% !TeX root = main.tex
+% ============================================================================
+% GUIA COMPLETA DE LATEX PARA ESTUDIANTES Y ACADEMICOS — NaTexR
+% ============================================================================
+% Proyecto multi-archivo estilo Overleaf:
+%   - \usepackage{config/estilo} -> importa colores, cajas y diseno global
+%   - \input{...}                -> inserta el contenido de cada capitulo
+%
+% Compatible con Tectonic (XeTeX) y TinyTeX (pdfLaTeX) sin paquetes extra.
+% ============================================================================
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{config/estilo}
+
+% Metadatos de portada
+\newcommand{\TituloGuia}{Guía Completa de \LaTeX}
+\newcommand{\SubtituloGuia}{Manual práctico multi-archivo para estudiantes y académicos}
+\newcommand{\AutorGuia}{Equipo NaTexR}
+\newcommand{\CursoGuia}{NaTexR · Manual Interactivo Multi-Archivo}
+
+\hypersetup{
+  pdftitle={Guía Completa de LaTeX — NaTexR},
+  pdfauthor={Equipo NaTexR},
+  colorlinks=true,
+  linkcolor=natexAccentDark,
+  urlcolor=natexInfo,
+  citecolor=natexOk,
+}
+
+\begin{document}
+
+% --- Portada limpia y universitaria ---
+\PortadaGuia{\TituloGuia}{\SubtituloGuia}{\AutorGuia}{\CursoGuia}
+
+% --- Indices automaticos ---
+\tableofcontents
+\vspace{10pt}
+\listoffigures
+\vspace{10pt}
+\listoftables
+
+\newpage
+
+% --- Capitulos principales ---
+\input{capitulos/01_primeros_pasos}
+\input{capitulos/02_matematicas}
+\input{capitulos/03_tablas_y_figuras}
+\input{capitulos/04_codigo_y_formato}
+
+% --- Anexos y bibliografia ---
+\newpage
+\input{anexos/05_multi_archivo}
+\input{anexos/06_bibliografia}
+
+\end{document}

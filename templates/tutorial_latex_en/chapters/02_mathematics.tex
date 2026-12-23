@@ -1,0 +1,69 @@
+% chapters/02_mathematics.tex
+\section{Mathematics: Formulas, Matrices, and Theorems}
+
+Mathematical typesetting is the primary reason generations of physicists, engineers, and mathematicians rely on \LaTeX.
+
+\begin{itemize}[itemsep=2pt]
+  \item \textbf{Inline math:} wrap expressions in dollar signs: $E = mc^2$, $\alpha + \beta = \gamma$, $x_1^2 + x_2^2 = r^2$.
+  \item \textbf{Numbered display math:} use the \texttt{equation} environment with \verb|\label{...}| so you can reference it via \verb|\eqref{...}|.
+\end{itemize}
+
+\subsection{Fractions, integrals, sums, and limits}
+
+\begin{equation}
+  \int_{0}^{\infty} e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}
+  \label{eq:gauss}
+\end{equation}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.82\textwidth]{img/curva_gaussiana.png}
+  \caption{Gaussian bell curve $f(x) = e^{-x^2}$ with the shaded area corresponding to Equation~\eqref{eq:gauss}.}
+  \label{fig:gauss}
+\end{figure}
+
+\begin{equation}
+  \sum_{k=1}^{n} k^2 = \frac{n(n + 1)(2n + 1)}{6}
+  \label{eq:sum}
+\end{equation}
+
+\begin{equation}
+  \lim_{x \to 0} \frac{\sin x}{x} = 1, \qquad
+  \frac{\partial^2 u}{\partial t^2} = c^2 \nabla^2 u
+  \label{eq:lim}
+\end{equation}
+
+\subsection{Matrices, vectors, and piecewise functions}
+
+\begin{equation}
+  A = \begin{pmatrix}
+    1 & 0 & -2 \\
+    3 & 1 &  4 \\
+    0 & 5 &  1
+  \end{pmatrix}, \qquad
+  \det(A) = -19, \qquad
+  \vec{v} = \begin{pmatrix} x \\ y \\ z \end{pmatrix}
+\end{equation}
+
+\begin{equation}
+  f(x) = \begin{cases}
+    x^2 & \text{if } x \ge 0, \\
+    -x  & \text{if } x < 0.
+  \end{cases}
+  \label{eq:cases}
+\end{equation}
+
+\subsection{Aligned equations with \texttt{align}}
+
+Use \verb|&| to align around the \texttt{=} sign and \verb|\\| to start a new row:
+
+\begin{align}
+  (a + b)^2 &= (a + b)(a + b) \nonumber \\
+            &= a^2 + 2ab + b^2
+\end{align}
+
+\theorem{Euler's Identity}{%
+  For all standard complex conventions, $e^{i\pi} + 1 = 0$ ties together the five most fundamental constants in mathematics.
+}
+
+Cross-reference any numbered equation or figure across files: the Gaussian integral is \eqref{eq:gauss} and plotted in Figure~\ref{fig:gauss}; the sum of squares is \eqref{eq:sum}, and the piecewise function is \eqref{eq:cases}.

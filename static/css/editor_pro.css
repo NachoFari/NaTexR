@@ -1,0 +1,430 @@
+/* ==========================================================================
+   NaTexR v2 - Editor Pro Features Stylesheet
+   Global Project Search Modal (Ctrl+Shift+F) & Command Palette (Ctrl+K)
+   Theme-native across all 21 NaTex themes (dark + light/rabbit/sakura/unicorn)
+   ========================================================================== */
+
+/* Shared backdrop overlay */
+.nx-pro-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: min(11vh, 96px);
+    padding-left: 16px;
+    padding-right: 16px;
+    background: rgba(5, 7, 12, 0.56);
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
+    animation: nxProFadeIn 0.12s ease-out;
+}
+
+.nx-pro-overlay.hidden {
+    display: none !important;
+}
+
+[data-theme="light"] .nx-pro-overlay,
+[data-theme="rabbit"] .nx-pro-overlay,
+[data-theme="sakura"] .nx-pro-overlay,
+[data-theme="unicorn"] .nx-pro-overlay {
+    background: rgba(15, 23, 42, 0.34);
+}
+
+@keyframes nxProFadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes nxProSlideIn {
+    from { opacity: 0; transform: translateY(-10px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Shared modal shell */
+.nx-pro-dialog {
+    width: min(640px, 100%);
+    max-height: min(74vh, 580px);
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-surface);
+    color: var(--text-main);
+    border: 1px solid color-mix(in srgb, var(--fox-orange) 42%, var(--border-color));
+    border-radius: 12px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.42), 0 0 0 1px color-mix(in srgb, var(--border-color) 60%, transparent);
+    overflow: hidden;
+    animation: nxProSlideIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-theme="light"] .nx-pro-dialog,
+[data-theme="rabbit"] .nx-pro-dialog,
+[data-theme="sakura"] .nx-pro-dialog,
+[data-theme="unicorn"] .nx-pro-dialog {
+    box-shadow: 0 20px 52px rgba(15, 23, 42, 0.18), 0 0 0 1px var(--border-color);
+}
+
+.nx-pro-dialog.nx-gs-dialog {
+    width: min(720px, 100%);
+    max-height: min(78vh, 640px);
+}
+
+/* Input bar header */
+.nx-pro-input-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    background: var(--bg-elevated, var(--bg-surface));
+    border-bottom: 1px solid var(--border-color);
+}
+
+.nx-pro-input-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--fox-orange);
+    flex-shrink: 0;
+}
+
+.nx-pro-input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text-main);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.4;
+    padding: 2px 0;
+}
+
+.nx-pro-input::placeholder {
+    color: var(--text-muted);
+    opacity: 0.78;
+}
+
+.nx-pro-tool-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    height: 26px;
+    padding: 0 7px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 11.5px;
+    font-weight: 700;
+    font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.nx-pro-tool-btn:hover {
+    color: var(--text-main);
+    background: color-mix(in srgb, var(--text-main) 8%, transparent);
+}
+
+.nx-pro-tool-btn.active {
+    color: #ffffff;
+    background: var(--fox-orange);
+    border-color: var(--fox-orange);
+}
+
+.nx-pro-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+}
+
+.nx-pro-close-btn:hover {
+    color: var(--text-main);
+    background: color-mix(in srgb, var(--text-main) 10%, transparent);
+}
+
+/* Meta / status bar */
+.nx-pro-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 14px;
+    font-size: 11px;
+    color: var(--text-muted);
+    background: color-mix(in srgb, var(--bg-dark) 45%, var(--bg-surface));
+    border-bottom: 1px solid var(--border-color);
+}
+
+.nx-pro-kbd-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.nx-pro-kbd {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+    color: var(--text-muted);
+    background: color-mix(in srgb, var(--text-main) 7%, transparent);
+    border: 1px solid var(--border-color);
+}
+
+/* Scrollable body */
+.nx-pro-results {
+    flex: 1;
+    min-height: 80px;
+    overflow-y: auto;
+    padding: 6px;
+}
+
+.nx-pro-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 36px 20px;
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--text-muted);
+}
+
+.nx-pro-empty .nx-icon {
+    opacity: 0.55;
+    color: var(--fox-orange);
+}
+
+/* Command Palette Items */
+.nx-cp-group-label {
+    padding: 7px 10px 3px;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    user-select: none;
+}
+
+.nx-cp-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-main);
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.1s ease;
+}
+
+.nx-cp-item:hover,
+.nx-cp-item.active {
+    background: color-mix(in srgb, var(--fox-orange) 16%, transparent);
+}
+
+.nx-cp-item.active {
+    box-shadow: inset 2px 0 0 var(--fox-orange);
+}
+
+.nx-cp-item-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    color: var(--fox-orange);
+    background: color-mix(in srgb, var(--fox-orange) 12%, transparent);
+    flex-shrink: 0;
+}
+
+.nx-cp-item-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    overflow: hidden;
+}
+
+.nx-cp-item-label {
+    font-weight: 500;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nx-cp-item-detail {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nx-cp-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    flex-shrink: 0;
+}
+
+.nx-cp-badge {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 1px 6px;
+    border-radius: 999px;
+    color: var(--fox-orange);
+    background: color-mix(in srgb, var(--fox-orange) 14%, transparent);
+    flex-shrink: 0;
+}
+
+/* Global Project Search Results */
+.nx-gs-file-group {
+    margin-bottom: 6px;
+}
+
+.nx-gs-file-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text-main);
+    background: color-mix(in srgb, var(--bg-elevated, var(--bg-dark)) 80%, transparent);
+    border-radius: 7px;
+    margin-bottom: 2px;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+
+.nx-gs-file-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nx-gs-file-name .nx-icon {
+    color: var(--fox-orange);
+    flex-shrink: 0;
+}
+
+.nx-gs-file-count {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    color: var(--text-muted);
+    background: color-mix(in srgb, var(--text-main) 8%, transparent);
+    flex-shrink: 0;
+}
+
+.nx-gs-match-row {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    width: 100%;
+    padding: 6px 10px 6px 26px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-main);
+    font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: 12px;
+    line-height: 1.45;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.1s ease;
+}
+
+.nx-gs-match-row:hover,
+.nx-gs-match-row.active {
+    background: color-mix(in srgb, var(--fox-orange) 15%, transparent);
+}
+
+.nx-gs-match-row.active {
+    box-shadow: inset 2px 0 0 var(--fox-orange);
+}
+
+.nx-gs-line-num {
+    min-width: 34px;
+    text-align: right;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    flex-shrink: 0;
+}
+
+.nx-gs-snippet {
+    flex: 1;
+    min-width: 0;
+    white-space: pre;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-main);
+}
+
+.nx-gs-hl {
+    background: color-mix(in srgb, var(--fox-orange) 36%, transparent);
+    color: var(--text-main);
+    border-radius: 2px;
+    padding: 0 1px;
+    font-weight: 700;
+}
+
+.nx-gs-footer-note {
+    padding: 6px 12px;
+    font-size: 11px;
+    color: var(--text-muted);
+    border-top: 1px solid var(--border-color);
+    background: color-mix(in srgb, var(--bg-dark) 40%, var(--bg-surface));
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.nx-pro-spin {
+    animation: nxProSpin 0.8s linear infinite;
+}
+
+@keyframes nxProSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+/* Subtle polish on autocomplete popup positioning when anchored near caret */
+#editorAutocompletePopup {
+    bottom: auto;
+}

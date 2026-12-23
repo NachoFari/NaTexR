@@ -1,0 +1,39 @@
+% chapters/04_code_and_layout.tex
+\section{Source Code, Columns, and Page Layout}
+
+\subsection{Code blocks with \texttt{listings}}
+The \texttt{listings} package renders code with automatic keyword, comment, and string highlighting:
+
+\begin{lstlisting}[language=Python]
+def fibonacci(n):
+    """Return the n-th Fibonacci number."""
+    a, b = 0, 1
+    for _ in range(n):
+        a, b = b, a + b
+    return a
+\end{lstlisting}
+
+For plain unhighlighted snippets, the built-in \texttt{verbatim} environment is always available.
+
+\subsection{Multi-column text (\texttt{multicol})}
+Ideal for formula sheets, compact lecture notes, or lab summaries:
+
+\begin{multicols}{2}
+  \textbf{Column 1.} Inside \verb|\begin{multicols}{2}|, prose automatically balances across two columns within a standard single-column page layout.
+
+  \columnbreak
+
+  \textbf{Column 2.} Customize the column gutter via \verb|\setlength{\columnsep}{16pt}| and add a vertical divider line with \verb|\columnseprule|.
+\end{multicols}
+
+\subsection{Page geometry and spacing}
+Global layout rules live inside \texttt{config/style.sty}:
+\begin{itemize}[itemsep=2pt]
+  \item \textbf{Margins:} \verb|\usepackage[a4paper,left=2cm,right=2cm,top=2.1cm,bottom=2cm]{geometry}|.
+  \item \textbf{Paragraph spacing:} \texttt{parskip} separates paragraphs cleanly without manual indentation.
+  \item \textbf{Headers and footers:} \texttt{fancyhdr} renders consistent running titles and page numbers.
+\end{itemize}
+
+\tip{Useful Shortcut in NaTexR}{%
+  Press \texttt{Ctrl + /} to toggle \texttt{\%} comments on selected lines, and \texttt{Alt + Z} to switch soft word wrap on or off in the editor.
+}

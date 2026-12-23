@@ -1,0 +1,39 @@
+% capitulos/04_codigo_y_formato.tex
+\section{Código Fuente, Columnas y Diseño de Página}
+
+\subsection{Bloques de código con \texttt{listings}}
+El paquete \texttt{listings} permite mostrar código con resaltado automático de palabras clave, comentarios y cadenas:
+
+\begin{lstlisting}[language=Python]
+def fibonacci(n):
+    """Devuelve el n-esimo numero de Fibonacci."""
+    a, b = 0, 1
+    for _ in range(n):
+        a, b = b, a + b
+    return a
+\end{lstlisting}
+
+Para fragmentos breves sin resaltado sintáctico, también dispones del entorno estándar \texttt{verbatim}.
+
+\subsection{Texto en varias columnas (\texttt{multicol})}
+Ideal para hojas de fórmulas (\emph{cheat sheets}), apuntes compactos o resúmenes de laboratorio:
+
+\begin{multicols}{2}
+  \textbf{Columna 1.} Con \verb|\begin{multicols}{2}| el texto se reparte automáticamente en dos columnas equilibradas dentro de una página normal de una columna.
+
+  \columnbreak
+
+  \textbf{Columna 2.} Puedes ajustar el espacio entre columnas con \verb|\setlength{\columnsep}{16pt}| y añadir una línea divisoria vertical configurando \verb|\columnseprule|.
+\end{multicols}
+
+\subsection{Configuración de página y espaciado}
+En \texttt{config/estilo.sty} se definen los parámetros globales de diseño:
+\begin{itemize}[itemsep=2pt]
+  \item \textbf{Márgenes:} \verb|\usepackage[a4paper,left=2cm,right=2cm,top=2.1cm,bottom=2cm]{geometry}|.
+  \item \textbf{Interlineado y párrafos:} \texttt{parskip} separa párrafos limpiamente sin sangría manual.
+  \item \textbf{Encabezados y pies:} \texttt{fancyhdr} personaliza el título y el número de página en todo el documento.
+\end{itemize}
+
+\tip{Atajo útil en NaTexR}{%
+  Usa \texttt{Ctrl + /} para comentar o descomentar líneas con \texttt{\%} y \texttt{Alt + Z} para activar o desactivar el ajuste de línea en el editor.
+}

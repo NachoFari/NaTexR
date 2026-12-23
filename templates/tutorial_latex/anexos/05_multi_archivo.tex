@@ -1,0 +1,53 @@
+% anexos/05_multi_archivo.tex
+\section{Organización Multi-Archivo (Estilo Overleaf)}
+
+En tesis e informes extensos, separar el documento en carpetas ordenadas facilita trabajar en equipo y mantener el código limpio. Esta es la estructura exacta de este tutorial:
+
+\begin{verbatim}
+tutorial_latex/
+|-- main.tex                      # Archivo maestro (portada, indices, \input)
+|-- config/
+|   \-- estilo.sty                # Colores, cajas, fuentes y encabezados
+|-- capitulos/
+|   |-- 01_primeros_pasos.tex
+|   |-- 02_matematicas.tex
+|   |-- 03_tablas_y_figuras.tex
+|   \-- 04_codigo_y_formato.tex
+|-- anexos/
+|   |-- 05_multi_archivo.tex
+|   |-- 06_bibliografia.tex
+|   \-- referencias.bib
+\-- img/
+    |-- curva_gaussiana.png
+    |-- comparativa_motores.png
+    \-- arquitectura_multifile.png
+\end{verbatim}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.90\textwidth]{img/arquitectura_multifile.png}
+  \caption{Arquitectura modular de un proyecto multi-archivo en NaTexR.}
+  \label{fig:arquitectura}
+\end{figure}
+
+\subsection{¿Cuándo usar \texttt{\textbackslash input} vs \texttt{\textbackslash include}?}
+
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{@{}lp{5.8cm}p{5.5cm}@{}}
+    \toprule
+    \textbf{Comando} & \textbf{Comportamiento} & \textbf{Uso recomendado} \\
+    \midrule
+    \verb|\input{archivo}|   & Inserta el código directamente sin salto de página automático. & Secciones cortas, apéndices o tablas separadas. \\
+    \verb|\include{archivo}| & Inserta un \verb|\clearpage| antes y después; permite \verb|\includeonly|. & Capítulos largos de libros o tesis. \\
+    \bottomrule
+  \end{tabular}
+  \caption{Comparación entre \texttt{\textbackslash input} y \texttt{\textbackslash include} en \LaTeX.}
+  \label{tab:input-include}
+\end{table}
+
+\nota{Cómo detecta NaTexR el archivo principal}{%
+  Puedes agregar la directiva mágica \texttt{\% !TeX root = main.tex} en la primera línea de tu archivo principal o capítulo. En NaTexR, al editar cualquier archivo dentro de \texttt{capitulos/} o \texttt{anexos/}, el programa detecta automáticamente \texttt{main.tex} y recompila todo el proyecto.
+}
+
+Las referencias cruzadas atraviesan todos los archivos sin dificultad: desde este anexo enlazamos a la Tabla~\ref{tab:comandos}, la ecuación~\eqref{eq:gauss}, la Figura~\ref{fig:motores} y la Tabla~\ref{tab:input-include}.

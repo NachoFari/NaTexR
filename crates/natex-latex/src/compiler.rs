@@ -1,5 +1,6 @@
 //! LaTeX compilation engine detection, preamble analysis, root resolution, and execution.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -16,6 +17,9 @@ use natex_core::config::CREATE_NO_WINDOW;
 use std::os::windows::process::CommandExt;
 
 const COMPILE_TIMEOUT: Duration = Duration::from_secs(90);
+const AUTO_PROBE_TIMEOUT: Duration = Duration::from_secs(25);
+const TLMGR_TIMEOUT: Duration = Duration::from_secs(45);
+const MAX_TLMGR_INSTALLS: usize = 5;
 
 /// Discovered LaTeX toolchain binaries on the host system.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -25,6 +29,7 @@ pub struct AvailableLatexEngines {
     pub xelatex: Option<PathBuf>,
     pub lualatex: Option<PathBuf>,
     pub latexmk: Option<PathBuf>,
+    pub bibtex: Option<PathBuf>,
     pub biber: Option<PathBuf>,
     pub makeindex: Option<PathBuf>,
 }
@@ -39,12 +44,42 @@ impl AvailableLatexEngines {
     }
 }
 
+/// Options controlling LaTeX compilation behavior.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LatexCompileOptions {
+    pub allow_shell_escape: bool,
+    pub auto_install_packages: bool,
+    pub auto_bibtex_multipass: bool,
+}
+
+impl Default for LatexCompileOptions {
+    fn default() -> Self {
+        Self {
+            allow_shell_escape: true,
+            auto_install_packages: true,
+            auto_bibtex_multipass: true,
+        }
+    }
+}
+
 /// Static analysis of a LaTeX preamble for engine selection and extra build steps.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreambleAnalysis {
+    pub uses_bibtex: bool,
     pub uses_biber: bool,
     pub uses_minted: bool,
     pub uses_pdflatex_only: bool,
+    pub uses_lualatex: bool,
+}
+
+/// Result of compiling with `Auto` engine probing and per-project caching.
+#[derive(Debug, Clone)]
+pub struct AutoCompileOutcome {
+    pub result: CompileResult,
+    /// Engine that successfully compiled (when `Auto` resolved one).
+    pub resolved_engine: Option<LatexCompiler>,
+    /// `true` when `Auto` had to fall back and probe additional engines beyond the first choice.
+    pub did_probe: bool,
 }
 
 /// Structured result returned by `compile_latex`.
@@ -82,9 +117,67 @@ pub fn detect_available_engines(compiler_dir: &Path) -> AvailableLatexEngines {
         xelatex: find_tex_tool("xelatex", compiler_dir),
         lualatex: find_tex_tool("lualatex", compiler_dir),
         latexmk: find_tex_tool("latexmk", compiler_dir),
+        bibtex: find_tex_tool("bibtex", compiler_dir),
         biber: find_tex_tool("biber", compiler_dir),
         makeindex: find_tex_tool("makeindex", compiler_dir),
     }
+}
+
+/// Locates `tlmgr` (TinyTeX / TeX Live package manager) in `compiler_dir`, `PATH`, or TeX Live.
+pub fn find_tlmgr(compiler_dir: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    let candidates_names = ["tlmgr.bat", "tlmgr"];
+    #[cfg(not(windows))]
+    let candidates_names = ["tlmgr"];
+
+    // 1. Bundled portable TinyTeX inside compiler/TinyTeX (or compiler/.TinyTeX)
+    for root_name in ["TinyTeX", ".TinyTeX"] {
+        for arch in ["windows", "win32", "x86_64-linux", "universal-darwin"] {
+            for bin_name in candidates_names {
+                let bundled = compiler_dir
+                    .join(root_name)
+                    .join("bin")
+                    .join(arch)
+                    .join(bin_name);
+                if bundled.is_file() {
+                    return Some(bundled);
+                }
+            }
+        }
+    }
+
+    // 2. System PATH
+    for bin_name in candidates_names {
+        if let Ok(found) = which::which(bin_name) {
+            return Some(found);
+        }
+    }
+
+    // 3. Common TeX Live installations on Windows: C:\texlive\<year>\bin\windows\tlmgr.bat
+    #[cfg(windows)]
+    {
+        let texlive_root = Path::new(r"C:\texlive");
+        if let Ok(entries) = fs::read_dir(texlive_root) {
+            let mut years: Vec<PathBuf> = entries
+                .filter_map(|e| e.ok().map(|ent| ent.path()))
+                .filter(|p| p.is_dir())
+                .collect();
+            years.sort();
+            years.reverse();
+            for year_dir in years {
+                for arch in ["windows", "win32"] {
+                    for bin_name in candidates_names {
+                        let candidate = year_dir.join("bin").join(arch).join(bin_name);
+                        if candidate.is_file() {
+                            return Some(candidate);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    None
 }
 
 /// Searches bundled `compiler_dir/TinyTeX`, then `PATH`, then common Windows TeX Live / MiKTeX dirs.
@@ -286,6 +379,10 @@ pub fn analyze_preamble(code: &str) -> PreambleAnalysis {
             .unwrap_or(false)
     });
 
+    let bibtex_re = Regex::new(r"\\(?:bibliography|addbibresource)\s*(?:\[[^\]]*\])?\s*\{[^}]+\}")
+        .expect("valid bibtex regex");
+    let uses_bibtex = bibtex_re.is_match(&stripped);
+
     let minted_re = Regex::new(r"\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\bminted\b[^}]*\}")
         .expect("valid minted regex");
     let uses_minted = minted_re.is_match(&stripped) || code.contains("--shell-escape");
@@ -299,11 +396,69 @@ pub fn analyze_preamble(code: &str) -> PreambleAnalysis {
     let uses_pdflatex_only =
         inputenc_fontenc_re.is_match(&stripped) && !fontspec_re.is_match(&stripped);
 
+    let lualatex_re = Regex::new(
+        r"\\directlua\b|\\usepackage\s*(\[[^\]]*\])?\s*\{[^}]*\b(luacode|luatextra|luaotfload)\b[^}]*\}",
+    )
+    .expect("valid lualatex regex");
+    let uses_lualatex = lualatex_re.is_match(&stripped);
+
     PreambleAnalysis {
+        uses_bibtex,
         uses_biber,
         uses_minted,
         uses_pdflatex_only,
+        uses_lualatex,
     }
+}
+
+/// Extracts unique, validated missing `.sty`/`.cls`/`.def` package names from a TeX log.
+pub fn extract_missing_sty_packages(log: &str) -> Vec<String> {
+    if log.is_empty() {
+        return Vec::new();
+    }
+    let file_re =
+        Regex::new(r"File `([a-zA-Z0-9_-]+)\.(?:sty|cls|def)' not found").expect("valid regex");
+    let safe_re = Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,48}$").expect("valid regex");
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for caps in file_re.captures_iter(log) {
+        let pkg = &caps[1];
+        if safe_re.is_match(pkg) && seen.insert(pkg.to_string()) {
+            out.push(pkg.to_string());
+        }
+    }
+    out
+}
+
+/// Checks whether a LaTeX log indicates that another compilation pass is needed.
+fn needs_rerun(log: &str) -> bool {
+    let lower = log.to_lowercase();
+    if lower.contains("rerun to get")
+        || lower.contains("label(s) may have changed")
+        || lower.contains("table of contents")
+    {
+        return true;
+    }
+    let cite_re = Regex::new(r"(?i)citation.*undefined").expect("valid citation regex");
+    cite_re.is_match(log)
+}
+
+/// Executes `tlmgr install <pkg>` with `CREATE_NO_WINDOW` and a 45-second timeout.
+fn run_tlmgr_install(tlmgr_bin: &Path, pkg: &str, cwd: &Path) -> Result<(bool, String), String> {
+    #[cfg(windows)]
+    {
+        let bin_str = tlmgr_bin.to_string_lossy().into_owned();
+        let lower = bin_str.to_ascii_lowercase();
+        if lower.ends_with(".bat") || lower.ends_with(".cmd") {
+            return run_command_with_timeout(
+                Path::new("cmd"),
+                &["/C", &bin_str, "install", pkg],
+                cwd,
+                TLMGR_TIMEOUT,
+            );
+        }
+    }
+    run_command_with_timeout(tlmgr_bin, &["install", pkg], cwd, TLMGR_TIMEOUT)
 }
 
 /// Removes benign system noise such as `Fontconfig error:` lines from compiler output.
@@ -434,29 +589,78 @@ fn run_command_with_timeout(
     }
 }
 
-/// Selects the effective `LatexCompiler` and its binary path.
-fn choose_engine(
+/// Builds the ordered list of available engines to try in `Auto` mode.
+/// If `cached_engine` is provided and installed, it is placed first.
+fn auto_engine_candidates(
+    engines: &AvailableLatexEngines,
+    analysis: &PreambleAnalysis,
+    cached_engine: Option<LatexCompiler>,
+) -> Vec<(LatexCompiler, PathBuf)> {
+    let base_order = if analysis.uses_lualatex {
+        [
+            LatexCompiler::Lualatex,
+            LatexCompiler::Tectonic,
+            LatexCompiler::Xelatex,
+            LatexCompiler::Pdflatex,
+        ]
+    } else if analysis.uses_pdflatex_only || analysis.uses_minted {
+        [
+            LatexCompiler::Pdflatex,
+            LatexCompiler::Tectonic,
+            LatexCompiler::Xelatex,
+            LatexCompiler::Lualatex,
+        ]
+    } else {
+        [
+            LatexCompiler::Tectonic,
+            LatexCompiler::Pdflatex,
+            LatexCompiler::Xelatex,
+            LatexCompiler::Lualatex,
+        ]
+    };
+
+    let mut ordered: Vec<LatexCompiler> = Vec::with_capacity(4);
+    if let Some(cached) = cached_engine {
+        if cached != LatexCompiler::Auto {
+            ordered.push(cached);
+        }
+    }
+    for kind in base_order {
+        if !ordered.contains(&kind) {
+            ordered.push(kind);
+        }
+    }
+
+    let mut out = Vec::new();
+    for kind in ordered {
+        let bin = match kind {
+            LatexCompiler::Tectonic => engines.tectonic.as_ref(),
+            LatexCompiler::Pdflatex => engines.pdflatex.as_ref(),
+            LatexCompiler::Xelatex => engines.xelatex.as_ref(),
+            LatexCompiler::Lualatex => engines.lualatex.as_ref(),
+            LatexCompiler::Auto => None,
+        };
+        if let Some(path) = bin {
+            out.push((kind, path.clone()));
+        }
+    }
+    out
+}
+
+/// Selects the ordered list of `(LatexCompiler, PathBuf)` candidates.
+/// `Auto` returns all available engines when `can_probe` is true, or only the top choice otherwise.
+fn choose_engine_candidates(
     preferred: LatexCompiler,
     engines: &AvailableLatexEngines,
     analysis: &PreambleAnalysis,
-) -> Result<(LatexCompiler, PathBuf), CompileResult> {
+    cached_engine: Option<LatexCompiler>,
+    can_probe: bool,
+) -> Result<Vec<(LatexCompiler, PathBuf)>, CompileResult> {
     match preferred {
         LatexCompiler::Auto => {
-            if analysis.uses_pdflatex_only || analysis.uses_minted {
-                if let Some(ref p) = engines.pdflatex {
-                    return Ok((LatexCompiler::Pdflatex, p.clone()));
-                }
-            }
-            if let Some(ref p) = engines.tectonic {
-                Ok((LatexCompiler::Tectonic, p.clone()))
-            } else if let Some(ref p) = engines.pdflatex {
-                Ok((LatexCompiler::Pdflatex, p.clone()))
-            } else if let Some(ref p) = engines.xelatex {
-                Ok((LatexCompiler::Xelatex, p.clone()))
-            } else if let Some(ref p) = engines.lualatex {
-                Ok((LatexCompiler::Lualatex, p.clone()))
-            } else {
-                Err(CompileResult {
+            let mut candidates = auto_engine_candidates(engines, analysis, cached_engine);
+            if candidates.is_empty() {
+                return Err(CompileResult {
                     success: false,
                     engine_used: "none".to_string(),
                     log: "No LaTeX compiler found (checked Tectonic, pdfLaTeX, XeLaTeX, LuaLaTeX)."
@@ -466,13 +670,17 @@ fn choose_engine(
                             .to_string(),
                     ),
                     ..Default::default()
-                })
+                });
             }
+            if !can_probe {
+                candidates.truncate(1);
+            }
+            Ok(candidates)
         }
         LatexCompiler::Tectonic => engines
             .tectonic
             .clone()
-            .map(|p| (LatexCompiler::Tectonic, p))
+            .map(|p| vec![(LatexCompiler::Tectonic, p)])
             .ok_or_else(|| CompileResult {
                 success: false,
                 engine_used: "tectonic".to_string(),
@@ -483,7 +691,7 @@ fn choose_engine(
         LatexCompiler::Pdflatex => engines
             .pdflatex
             .clone()
-            .map(|p| (LatexCompiler::Pdflatex, p))
+            .map(|p| vec![(LatexCompiler::Pdflatex, p)])
             .ok_or_else(|| CompileResult {
                 success: false,
                 engine_used: "pdflatex".to_string(),
@@ -495,7 +703,7 @@ fn choose_engine(
         LatexCompiler::Xelatex => engines
             .xelatex
             .clone()
-            .map(|p| (LatexCompiler::Xelatex, p))
+            .map(|p| vec![(LatexCompiler::Xelatex, p)])
             .ok_or_else(|| CompileResult {
                 success: false,
                 engine_used: "xelatex".to_string(),
@@ -507,7 +715,7 @@ fn choose_engine(
         LatexCompiler::Lualatex => engines
             .lualatex
             .clone()
-            .map(|p| (LatexCompiler::Lualatex, p))
+            .map(|p| vec![(LatexCompiler::Lualatex, p)])
             .ok_or_else(|| CompileResult {
                 success: false,
                 engine_used: "lualatex".to_string(),
@@ -584,30 +792,97 @@ pub fn compile_latex_with_options(
     preferred: LatexCompiler,
     allow_shell_escape: bool,
 ) -> CompileResult {
+    compile_latex_with_auto_cache(
+        paths,
+        proj_dir,
+        req_file,
+        code,
+        preferred,
+        allow_shell_escape,
+        None,
+        true,
+    )
+    .result
+}
+
+/// Saves `code` to `req_file`, resolves the root `.tex` target, and compiles using either the
+/// explicit engine or `Auto` mode with fast multi-engine probing limited by `can_probe`.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_latex_with_auto_cache(
+    paths: &AppPaths,
+    proj_dir: &Path,
+    req_file: &str,
+    code: &str,
+    preferred: LatexCompiler,
+    allow_shell_escape: bool,
+    cached_engine: Option<LatexCompiler>,
+    can_probe: bool,
+) -> AutoCompileOutcome {
+    compile_latex_full(
+        paths,
+        proj_dir,
+        req_file,
+        code,
+        preferred,
+        LatexCompileOptions {
+            allow_shell_escape,
+            auto_install_packages: true,
+            auto_bibtex_multipass: true,
+        },
+        cached_engine,
+        can_probe,
+    )
+}
+
+/// Saves `code` to `req_file`, resolves the root `.tex` target, and compiles with full options
+/// (shell escape gating, TinyTeX `tlmgr` auto-installer, and classic `bibtex`/`biber` + multi-pass).
+#[allow(clippy::too_many_arguments)]
+pub fn compile_latex_full(
+    paths: &AppPaths,
+    proj_dir: &Path,
+    req_file: &str,
+    code: &str,
+    preferred: LatexCompiler,
+    options: LatexCompileOptions,
+    cached_engine: Option<LatexCompiler>,
+    can_probe: bool,
+) -> AutoCompileOutcome {
     if let Err(e) = fs::create_dir_all(proj_dir) {
-        return CompileResult {
-            success: false,
-            log: format!("Failed to create project directory: {e}"),
-            ..Default::default()
+        return AutoCompileOutcome {
+            result: CompileResult {
+                success: false,
+                log: format!("Failed to create project directory: {e}"),
+                ..Default::default()
+            },
+            resolved_engine: None,
+            did_probe: false,
         };
     }
 
     let (safe_req_file, target_file_path) = safe_target_in_proj(proj_dir, req_file);
     if let Some(parent) = target_file_path.parent() {
         if let Err(e) = fs::create_dir_all(parent) {
-            return CompileResult {
-                success: false,
-                log: format!("Failed to create parent directory: {e}"),
-                ..Default::default()
+            return AutoCompileOutcome {
+                result: CompileResult {
+                    success: false,
+                    log: format!("Failed to create parent directory: {e}"),
+                    ..Default::default()
+                },
+                resolved_engine: None,
+                did_probe: false,
             };
         }
     }
 
     if let Err(e) = fs::write(&target_file_path, code) {
-        return CompileResult {
-            success: false,
-            log: format!("Failed to write source file: {e}"),
-            ..Default::default()
+        return AutoCompileOutcome {
+            result: CompileResult {
+                success: false,
+                log: format!("Failed to write source file: {e}"),
+                ..Default::default()
+            },
+            resolved_engine: None,
+            did_probe: false,
         };
     }
 
@@ -619,27 +894,115 @@ pub fn compile_latex_with_options(
     };
     let analysis = analyze_preamble(&analysis_source);
     let engines = detect_available_engines(&paths.compiler_dir);
-
-    let (engine, engine_bin) = match choose_engine(preferred, &engines, &analysis) {
-        Ok(pair) => pair,
-        Err(mut err_res) => {
-            err_res.compiled_file = compile_target;
-            return err_res;
-        }
+    let tlmgr_bin = if options.auto_install_packages && options.allow_shell_escape {
+        find_tlmgr(&paths.compiler_dir)
+    } else {
+        None
     };
 
+    let candidates =
+        match choose_engine_candidates(preferred, &engines, &analysis, cached_engine, can_probe) {
+            Ok(list) => list,
+            Err(mut err_res) => {
+                err_res.compiled_file = compile_target;
+                return AutoCompileOutcome {
+                    result: err_res,
+                    resolved_engine: None,
+                    did_probe: false,
+                };
+            }
+        };
+
+    let mut failed_engines: Vec<String> = Vec::new();
+    let mut first_failure: Option<CompileResult> = None;
+
+    for (idx, (engine, engine_bin)) in candidates.iter().enumerate() {
+        let timeout = if idx == 0 {
+            COMPILE_TIMEOUT
+        } else {
+            AUTO_PROBE_TIMEOUT
+        };
+
+        let mut res = run_single_engine(
+            *engine,
+            engine_bin,
+            proj_dir,
+            &compile_target,
+            &analysis,
+            &engines,
+            options,
+            tlmgr_bin.as_deref(),
+            timeout,
+        );
+
+        if res.success {
+            let did_probe = preferred == LatexCompiler::Auto && !failed_engines.is_empty();
+            if did_probe {
+                let note = format!(
+                    "[Auto] {} no pudo compilar -> compilado con éxito usando {} (guardado para este proyecto).\n\n",
+                    failed_engines.join(", "),
+                    engine.as_str()
+                );
+                res.log = format!("{note}{}", res.log);
+            }
+            return AutoCompileOutcome {
+                result: res,
+                resolved_engine: if preferred == LatexCompiler::Auto {
+                    Some(*engine)
+                } else {
+                    None
+                },
+                did_probe,
+            };
+        }
+
+        failed_engines.push(engine.as_str().to_string());
+        if first_failure.is_none() {
+            first_failure = Some(res);
+        }
+    }
+
+    let mut primary = first_failure.unwrap_or_default();
+    let did_probe = preferred == LatexCompiler::Auto && failed_engines.len() > 1;
+    if did_probe {
+        primary.log = format!(
+            "[Auto] Se probaron todos los motores disponibles sin éxito: {}.\n\n{}",
+            failed_engines.join(", "),
+            primary.log
+        );
+    }
+    AutoCompileOutcome {
+        result: primary,
+        resolved_engine: None,
+        did_probe,
+    }
+}
+
+/// Executes a single LaTeX engine invocation (plus `bibtex`/`biber`, extra passes, and `tlmgr` retry).
+#[allow(clippy::too_many_arguments)]
+fn run_single_engine(
+    engine: LatexCompiler,
+    engine_bin: &Path,
+    proj_dir: &Path,
+    compile_target: &str,
+    analysis: &PreambleAnalysis,
+    engines: &AvailableLatexEngines,
+    options: LatexCompileOptions,
+    tlmgr_bin: Option<&Path>,
+    timeout: Duration,
+) -> CompileResult {
     // Tectonic writes PDF next to `<target>`; system TeX engines write `<file_stem>.pdf` in `cwd`.
-    let target_path = Path::new(&compile_target);
+    let target_path = Path::new(compile_target);
+    let stem = target_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("main");
     let pdf_rel = if engine == LatexCompiler::Tectonic {
         target_path
             .with_extension("pdf")
             .to_string_lossy()
             .replace('\\', "/")
     } else {
-        let stem = target_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("main");
         format!("{stem}.pdf")
     };
     let pdf_path = proj_dir.join(&pdf_rel);
@@ -647,56 +1010,73 @@ pub fn compile_latex_with_options(
         fs::metadata(&pdf_path).and_then(|m| m.modified()).ok();
 
     let run_result = if engine == LatexCompiler::Tectonic {
-        let args = ["--synctex", "-Z", "continue-on-errors", &compile_target];
-        run_command_with_timeout(&engine_bin, &args, proj_dir, COMPILE_TIMEOUT)
+        let args = ["--synctex", "-Z", "continue-on-errors", compile_target];
+        run_command_with_timeout(engine_bin, &args, proj_dir, timeout)
     } else {
         let mut args: Vec<&str> = vec!["-interaction=nonstopmode", "-synctex=1"];
-        if allow_shell_escape && analysis.uses_minted {
+        if options.allow_shell_escape && analysis.uses_minted {
             args.push("-shell-escape");
-        } else if !allow_shell_escape {
+        } else if !options.allow_shell_escape {
             args.push("-no-shell-escape");
         }
-        args.push(&compile_target);
+        args.push(compile_target);
 
-        let first_pass = run_command_with_timeout(&engine_bin, &args, proj_dir, COMPILE_TIMEOUT);
-        match first_pass {
-            Ok((ok1, mut log1)) => {
-                if analysis.uses_biber {
-                    if let Some(ref biber_bin) = engines.biber {
-                        let stem = target_path
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("main");
-                        match run_command_with_timeout(biber_bin, &[stem], proj_dir, COMPILE_TIMEOUT)
-                        {
-                            Ok((_, biber_log)) => {
-                                if !biber_log.is_empty() {
-                                    log1.push_str("\n--- biber ---\n");
-                                    log1.push_str(&biber_log);
+        let mut attempted_pkgs: HashSet<String> = HashSet::new();
+        let mut notes: Vec<String> = Vec::new();
+
+        loop {
+            let pass_outcome = run_tex_with_bib_and_multipass(
+                engine_bin,
+                &args,
+                proj_dir,
+                stem,
+                analysis,
+                engines,
+                options.auto_bibtex_multipass,
+                timeout,
+                &mut notes,
+            );
+
+            match pass_outcome {
+                Ok((ok, mut raw_log)) => {
+                    if !ok
+                        && options.auto_install_packages
+                        && options.allow_shell_escape
+                        && attempted_pkgs.len() < MAX_TLMGR_INSTALLS
+                    {
+                        if let Some(tlmgr_path) = tlmgr_bin {
+                            let missing = extract_missing_sty_packages(&raw_log);
+                            if let Some(pkg) = missing.into_iter().find(|p| !attempted_pkgs.contains(p)) {
+                                attempted_pkgs.insert(pkg.clone());
+                                match run_tlmgr_install(tlmgr_path, &pkg, proj_dir) {
+                                    Ok((true, _)) => {
+                                        notes.push(format!(
+                                            "[TinyTeX] Instalado paquete '{pkg}' con tlmgr."
+                                        ));
+                                        continue;
+                                    }
+                                    Ok((false, _)) => {
+                                        notes.push(format!(
+                                            "[TinyTeX] No se pudo instalar paquete '{pkg}' con tlmgr."
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        notes.push(format!(
+                                            "[TinyTeX] Error ejecutando tlmgr para '{pkg}': {e}"
+                                        ));
+                                    }
                                 }
-                                match run_command_with_timeout(
-                                    &engine_bin,
-                                    &args,
-                                    proj_dir,
-                                    COMPILE_TIMEOUT,
-                                ) {
-                                    Ok((ok2, log2)) => Ok((ok2, log2)),
-                                    Err(e) => Err(e),
-                                }
-                            }
-                            Err(e) => {
-                                log1.push_str(&format!("\n--- biber error: {e} ---"));
-                                Ok((ok1, log1))
                             }
                         }
-                    } else {
-                        Ok((ok1, log1))
                     }
-                } else {
-                    Ok((ok1, log1))
+
+                    if !notes.is_empty() {
+                        raw_log = format!("{}\n\n{raw_log}", notes.join("\n"));
+                    }
+                    break Ok((ok, raw_log));
                 }
+                Err(e) => break Err(e),
             }
-            Err(e) => Err(e),
         }
     };
 
@@ -725,7 +1105,7 @@ pub fn compile_latex_with_options(
                 CompileResult {
                     success: true,
                     pdf_file: Some(pdf_rel),
-                    compiled_file: compile_target,
+                    compiled_file: compile_target.to_string(),
                     engine_used: engine.as_str().to_string(),
                     has_warnings: effective_warnings,
                     warning_log: if effective_warnings {
@@ -739,11 +1119,11 @@ pub fn compile_latex_with_options(
                 }
             } else {
                 let error_line = extract_compiler_error_line(&raw_log);
-                let hint = build_failure_hint(engine, &analysis, &engines, &raw_log);
+                let hint = build_failure_hint(engine, analysis, engines, &raw_log);
                 CompileResult {
                     success: false,
                     pdf_file: None,
-                    compiled_file: compile_target,
+                    compiled_file: compile_target.to_string(),
                     engine_used: engine.as_str().to_string(),
                     has_warnings,
                     warning_log: String::new(),
@@ -756,7 +1136,7 @@ pub fn compile_latex_with_options(
         Err(err_msg) => CompileResult {
             success: false,
             pdf_file: None,
-            compiled_file: compile_target,
+            compiled_file: compile_target.to_string(),
             engine_used: engine.as_str().to_string(),
             has_warnings: false,
             warning_log: String::new(),
@@ -765,6 +1145,82 @@ pub fn compile_latex_with_options(
             hint: None,
         },
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_tex_with_bib_and_multipass(
+    engine_bin: &Path,
+    args: &[&str],
+    proj_dir: &Path,
+    stem: &str,
+    analysis: &PreambleAnalysis,
+    engines: &AvailableLatexEngines,
+    auto_bibtex_multipass: bool,
+    timeout: Duration,
+    notes: &mut Vec<String>,
+) -> Result<(bool, String), String> {
+    let (mut ok, mut log) = run_command_with_timeout(engine_bin, args, proj_dir, timeout)?;
+    if !auto_bibtex_multipass {
+        return Ok((ok, log));
+    }
+
+    let mut extra_passes = 0usize;
+    let mut bib_ran: Option<&str> = None;
+    let mut bib_log_append = String::new();
+
+    if analysis.uses_biber {
+        if let Some(ref biber_bin) = engines.biber {
+            match run_command_with_timeout(biber_bin, &[stem], proj_dir, timeout) {
+                Ok((_, biber_log)) => {
+                    bib_ran = Some("biber");
+                    if !biber_log.is_empty() {
+                        bib_log_append = format!("\n--- biber ---\n{biber_log}");
+                    }
+                }
+                Err(e) => {
+                    bib_log_append = format!("\n--- biber error: {e} ---");
+                }
+            }
+        }
+    } else if analysis.uses_bibtex {
+        if let Some(ref bibtex_bin) = engines.bibtex {
+            match run_command_with_timeout(bibtex_bin, &[stem], proj_dir, timeout) {
+                Ok((_, bibtex_log)) => {
+                    bib_ran = Some("bibtex");
+                    if !bibtex_log.is_empty() {
+                        bib_log_append = format!("\n--- bibtex ---\n{bibtex_log}");
+                    }
+                }
+                Err(e) => {
+                    bib_log_append = format!("\n--- bibtex error: {e} ---");
+                }
+            }
+        }
+    }
+
+    if let Some(bib_tool) = bib_ran {
+        extra_passes += 1;
+        let (ok2, log2) = run_command_with_timeout(engine_bin, args, proj_dir, timeout)?;
+        ok = ok2;
+        log = if bib_log_append.is_empty() {
+            log2
+        } else {
+            format!("{log2}{bib_log_append}")
+        };
+        notes.push(format!("[Auto-BiB] Ejecutado {bib_tool} + segunda pasada."));
+    } else if !bib_log_append.is_empty() {
+        log.push_str(&bib_log_append);
+    }
+
+    while extra_passes < 2 && needs_rerun(&log) {
+        extra_passes += 1;
+        let (ok_extra, log_extra) = run_command_with_timeout(engine_bin, args, proj_dir, timeout)?;
+        ok = ok_extra;
+        log = log_extra;
+        notes.push("[Auto-Pass] Pasada adicional ejecutada.".to_string());
+    }
+
+    Ok((ok, log))
 }
 
 #[cfg(test)]
@@ -845,5 +1301,90 @@ mod tests {
 
         let tex_log = "! Undefined control sequence.\nl.105 \\foo\n";
         assert_eq!(extract_compiler_error_line(tex_log), Some(105));
+    }
+
+    #[test]
+    fn test_auto_engine_candidates_cache_and_probe_limit() {
+        let engines = AvailableLatexEngines {
+            tectonic: Some(PathBuf::from("tectonic.exe")),
+            pdflatex: Some(PathBuf::from("pdflatex.exe")),
+            xelatex: Some(PathBuf::from("xelatex.exe")),
+            lualatex: Some(PathBuf::from("lualatex.exe")),
+            ..Default::default()
+        };
+
+        let modern = analyze_preamble(r"\documentclass{article}\usepackage{fontspec}");
+        let order_modern: Vec<_> = auto_engine_candidates(&engines, &modern, None)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(
+            order_modern,
+            vec![
+                LatexCompiler::Tectonic,
+                LatexCompiler::Pdflatex,
+                LatexCompiler::Xelatex,
+                LatexCompiler::Lualatex,
+            ]
+        );
+
+        let lua = analyze_preamble(r"\documentclass{article}\directlua{tex.print(1)}");
+        assert!(lua.uses_lualatex);
+        let order_lua: Vec<_> = auto_engine_candidates(&engines, &lua, None)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(order_lua[0], LatexCompiler::Lualatex);
+
+        // Cached engine always moves to the front
+        let order_cached: Vec<_> =
+            auto_engine_candidates(&engines, &modern, Some(LatexCompiler::Xelatex))
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect();
+        assert_eq!(order_cached[0], LatexCompiler::Xelatex);
+        assert_eq!(order_cached.len(), 4);
+
+        // Once probe budget is exhausted (can_probe = false), Auto tries ONLY 1 engine
+        let single =
+            choose_engine_candidates(LatexCompiler::Auto, &engines, &modern, Some(LatexCompiler::Pdflatex), false)
+                .unwrap();
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].0, LatexCompiler::Pdflatex);
+    }
+
+    #[test]
+    fn test_extract_missing_sty_packages() {
+        let log = r#"
+! LaTeX Error: File `enumitem.sty' not found.
+! LaTeX Error: File `my_cls-2.cls' not found.
+! LaTeX Error: File `enumitem.sty' not found.
+! LaTeX Error: File `helper.def' not found.
+! LaTeX Error: File `../evil.sty' not found.
+! LaTeX Error: File `-bad.sty' not found.
+"#;
+        let pkgs = extract_missing_sty_packages(log);
+        assert_eq!(pkgs, vec!["enumitem", "my_cls-2", "helper"]);
+    }
+
+    #[test]
+    fn test_analyze_preamble_bibtex() {
+        let code = r#"
+\documentclass{article}
+\bibliography{refs}
+% \addbibresource{ignored.bib}
+"#;
+        let a = analyze_preamble(code);
+        assert!(a.uses_bibtex);
+        assert!(!a.uses_biber);
+
+        let biblatex_biber = r#"
+\documentclass{article}
+\usepackage[backend=biber]{biblatex}
+\addbibresource{refs.bib}
+"#;
+        let b = analyze_preamble(biblatex_biber);
+        assert!(b.uses_biber);
+        assert!(b.uses_bibtex);
     }
 }

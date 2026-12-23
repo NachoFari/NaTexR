@@ -1,7 +1,9 @@
 //! Axum HTTP router and REST API handlers for NaTexR.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, UNIX_EPOCH};
 
 use axum::body::Body;
@@ -18,10 +20,15 @@ use natex_core::{
     save_snapshot, save_user_template, upload_base64, CoreError, EngineKind, LatexCompiler,
     ProjectMeta, RuntimeState,
 };
-use natex_latex::{detect_available_engines, forward_search, inverse_search};
+use natex_latex::{
+    compile_latex_full, detect_available_engines, detect_compile_target, find_tlmgr,
+    forward_search, inverse_search, LatexCompileOptions,
+};
 use natex_typst::{compile_typst, resolve_typst_exe};
-use serde::Deserialize;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use walkdir::WalkDir;
 
 use crate::{ai, tunnel, updater};
 
@@ -32,6 +39,7 @@ const NO_CACHE_VALUE: &str = "no-cache, no-store, must-revalidate";
 pub struct AppState {
     pub runtime: RuntimeState,
     pub http_client: reqwest::Client,
+    pub update_state: updater::SharedUpdateState,
 }
 
 impl AppState {
@@ -39,6 +47,7 @@ impl AppState {
         Self {
             runtime,
             http_client: reqwest::Client::new(),
+            update_state: Arc::new(RwLock::new(updater::UpdateDownloadState::default())),
         }
     }
 }
@@ -63,11 +72,18 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/typst/live_preview", post(post_typst_live_preview))
         .route("/api/project/engine", get(get_project_engine).post(post_project_engine))
         .route("/api/project/tags", post(post_project_tags))
+        .route("/api/project/path", get(get_project_path))
+        .route("/api/project/open_folder", post(post_project_open_folder))
+        .route("/api/project/rename", post(post_project_rename))
+        .route("/api/project/duplicate", post(post_project_duplicate))
+        .route("/api/project/delete", post(post_project_delete))
         .route("/api/engines", get(get_engines))
         .route("/api/project/file/create", post(post_file_create))
         .route("/api/project/file/delete", post(post_file_delete))
         .route("/api/project/file/rename", post(post_file_rename))
         .route("/api/project/file/move", post(post_file_move))
+        .route("/api/project/search", get(get_project_search))
+        .route("/api/project/outline", get(get_project_outline))
         .route("/api/project/snapshot", post(post_project_snapshot))
         .route("/api/project/history", get(get_project_history))
         .route("/api/project/history_content", get(get_project_history_content))
@@ -101,6 +117,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/system/open_browser", get(get_system_open_browser))
         .route("/api/system/check_update", get(get_system_check_update))
         .route("/api/system/apply_update", post(post_system_apply_update))
+        .route(
+            "/api/system/download_and_install_update",
+            post(post_system_download_and_install_update),
+        )
+        .route("/api/system/update_status", get(get_system_update_status))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(state)
 }
@@ -528,7 +549,7 @@ async fn post_project_compile(
         Err(err) => return json_err_status(status_for_core_error(&err), err.to_string()),
     };
 
-    let meta = ProjectMeta::load(&proj_dir);
+    let mut meta = ProjectMeta::load(&proj_dir);
     let req_file = body
         .file
         .as_deref()
@@ -573,23 +594,61 @@ async fn post_project_compile(
     let req_clone = req_file.clone();
     let code_clone = code.clone();
     let preferred = meta.latex_compiler;
+    let cached_engine = meta.auto_resolved_engine;
+    const MAX_AUTO_PROBES: u8 = 2;
+    let can_probe = meta.auto_probe_count < MAX_AUTO_PROBES;
 
-    let res = tokio::task::spawn_blocking(move || {
-        natex_latex::compile_latex_with_options(
+    let (auto_install_packages, auto_bibtex_multipass) = state
+        .runtime
+        .config
+        .read()
+        .map(|c| (c.auto_install_packages, c.auto_bibtex_multipass))
+        .unwrap_or((true, true));
+    let compile_opts = LatexCompileOptions {
+        allow_shell_escape: !is_guest,
+        auto_install_packages: !is_guest && auto_install_packages,
+        auto_bibtex_multipass,
+    };
+
+    let outcome = tokio::task::spawn_blocking(move || {
+        compile_latex_full(
             &paths,
             &dir_clone,
             &req_clone,
             &code_clone,
             preferred,
-            !is_guest,
+            compile_opts,
+            cached_engine,
+            can_probe,
         )
     })
     .await
-    .unwrap_or_else(|e| natex_latex::CompileResult {
-        success: false,
-        log: format!("Error interno al compilar LaTeX: {e}"),
-        ..Default::default()
+    .unwrap_or_else(|e| natex_latex::AutoCompileOutcome {
+        result: natex_latex::CompileResult {
+            success: false,
+            log: format!("Error interno al compilar LaTeX: {e}"),
+            ..Default::default()
+        },
+        resolved_engine: None,
+        did_probe: false,
     });
+
+    if preferred == LatexCompiler::Auto {
+        let mut meta_dirty = false;
+        if outcome.did_probe {
+            meta.auto_probe_count = meta.auto_probe_count.saturating_add(1);
+            meta_dirty = true;
+        }
+        if outcome.resolved_engine.is_some() && outcome.resolved_engine != meta.auto_resolved_engine {
+            meta.auto_resolved_engine = outcome.resolved_engine;
+            meta_dirty = true;
+        }
+        if meta_dirty {
+            let _ = meta.save(&proj_dir);
+        }
+    }
+
+    let res = outcome.result;
 
     if res.success {
         let snap_target = if res.compiled_file.is_empty() {
@@ -717,7 +776,11 @@ async fn post_project_engine(
         meta.engine = engine;
     }
     if let Some(compiler) = body.latex_compiler.or(body.compiler) {
-        meta.latex_compiler = compiler;
+        if meta.latex_compiler != compiler {
+            meta.latex_compiler = compiler;
+            meta.auto_resolved_engine = None;
+            meta.auto_probe_count = 0;
+        }
     }
 
     if let Err(err) = meta.save(&proj_dir) {
@@ -782,10 +845,11 @@ struct ProjectTagsBody {
 
 async fn get_engines(State(state): State<AppState>) -> Response {
     let compiler_dir = state.runtime.paths.compiler_dir.clone();
-    let (latex, typst_path) = tokio::task::spawn_blocking(move || {
+    let (latex, typst_path, has_tlmgr) = tokio::task::spawn_blocking(move || {
         let latex = detect_available_engines(&compiler_dir);
         let typst = resolve_typst_exe(&compiler_dir);
-        (latex, typst)
+        let tlmgr = find_tlmgr(&compiler_dir).is_some();
+        (latex, typst, tlmgr)
     })
     .await
     .unwrap_or_default();
@@ -799,8 +863,10 @@ async fn get_engines(State(state): State<AppState>) -> Response {
             "xelatex": latex.xelatex.is_some(),
             "lualatex": latex.lualatex.is_some(),
             "latexmk": latex.latexmk.is_some(),
+            "bibtex": latex.bibtex.is_some(),
             "biber": latex.biber.is_some(),
             "makeindex": latex.makeindex.is_some(),
+            "tlmgr": has_tlmgr,
         },
         "typst": {
             "available": typst_path.is_some(),
@@ -1570,6 +1636,10 @@ async fn get_config(State(state): State<AppState>, headers: HeaderMap) -> Respon
             "word_wrap": cfg.word_wrap,
             "theme_effects": cfg.theme_effects,
             "theme_effects_frequency": cfg.theme_effects_frequency,
+            "auto_install_packages": false,
+            "auto_bibtex_multipass": false,
+            "feature_prefs": {},
+            "custom_keybindings": {},
             "is_guest": true
         }))
         .into_response();
@@ -1591,6 +1661,10 @@ async fn get_config(State(state): State<AppState>, headers: HeaderMap) -> Respon
         "word_wrap": cfg.word_wrap,
         "theme_effects": cfg.theme_effects,
         "theme_effects_frequency": cfg.theme_effects_frequency,
+        "auto_install_packages": cfg.auto_install_packages,
+        "auto_bibtex_multipass": cfg.auto_bibtex_multipass,
+        "feature_prefs": cfg.feature_prefs,
+        "custom_keybindings": cfg.custom_keybindings,
         "is_guest": false
     }))
     .into_response()
@@ -1660,6 +1734,35 @@ async fn post_config(
             .and_then(|s| s.parse::<u32>().ok())
         {
             cfg.theme_effects_frequency = v.clamp(20, 200);
+        }
+        if let Some(v) = data.get("auto_install_packages").and_then(Value::as_bool) {
+            cfg.auto_install_packages = v;
+        }
+        if let Some(v) = data.get("auto_bibtex_multipass").and_then(Value::as_bool) {
+            cfg.auto_bibtex_multipass = v;
+        }
+        if let Some(obj) = data.get("feature_prefs").and_then(Value::as_object) {
+            for (k, val) in obj {
+                if let Some(b) = val.as_bool() {
+                    cfg.feature_prefs.insert(k.clone(), b);
+                } else if val.is_null() {
+                    cfg.feature_prefs.remove(k);
+                }
+            }
+        }
+        if let Some(obj) = data.get("custom_keybindings").and_then(Value::as_object) {
+            for (k, val) in obj {
+                if let Some(s) = val.as_str() {
+                    let trimmed = s.trim();
+                    if trimmed.is_empty() {
+                        cfg.custom_keybindings.remove(k);
+                    } else {
+                        cfg.custom_keybindings.insert(k.clone(), trimmed.to_string());
+                    }
+                } else if val.is_null() {
+                    cfg.custom_keybindings.remove(k);
+                }
+            }
         }
         cfg.sanitize();
     }
@@ -2009,5 +2112,1003 @@ async fn post_system_apply_update(State(state): State<AppState>, headers: Header
     match updater::apply_git_update(&state.runtime.paths.base_dir).await {
         Ok(msg) => Json(json!({ "success": true, "message": msg })).into_response(),
         Err(err) => json_err(err).into_response(),
+    }
+}
+
+async fn post_system_download_and_install_update(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if is_external_guest(&headers) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
+    }
+
+    match updater::start_download_and_install_update(
+        state.http_client.clone(),
+        state.update_state.clone(),
+    )
+    .await
+    {
+        Ok(st) => Json(json!({ "success": true, "state": st })).into_response(),
+        Err(err) => json_err(err).into_response(),
+    }
+}
+
+async fn get_system_update_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if is_external_guest(&headers) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
+    }
+
+    let st = state
+        .update_state
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    Json(st).into_response()
+}
+
+// -------------------------------------------------------------------------
+// Project Context Menu Operations (host-only)
+// -------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct ProjectNameBody {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct RenameProjectBody {
+    name: String,
+    new_name: String,
+}
+
+fn sanitize_project_folder_name(raw: &str) -> String {
+    let trimmed = raw.trim().replace(' ', "_");
+    trimmed
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == '.')
+        .collect::<String>()
+        .trim_matches('.')
+        .to_string()
+}
+
+fn copy_project_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let fname = entry.file_name();
+        if fname == ".history" {
+            continue;
+        }
+        let s = entry.path();
+        let d = dst.join(&fname);
+        if s.is_dir() {
+            copy_project_dir_recursive(&s, &d)?;
+        } else if s.is_file() {
+            fs::copy(&s, &d)?;
+        }
+    }
+    Ok(())
+}
+
+async fn get_project_path(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ProjectNameQuery>,
+) -> Response {
+    if is_external_guest(&headers) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
+    }
+    let proj = q.name.as_deref().unwrap_or("").trim();
+    if proj.is_empty() {
+        return json_err_status(StatusCode::BAD_REQUEST, "Nombre de proyecto vacío").into_response();
+    }
+    let (proj_dir, _) = match resolve_safe_project_path(&state.runtime.paths.projects_dir, proj, None) {
+        Ok(res) => res,
+        Err(err) => return json_err_status(status_for_core_error(&err), err.to_string()).into_response(),
+    };
+    if !proj_dir.is_dir() {
+        return json_err_status(StatusCode::NOT_FOUND, "Proyecto no encontrado").into_response();
+    }
+    let abs = fs::canonicalize(&proj_dir).unwrap_or(proj_dir);
+    let mut path_str = abs.to_string_lossy().to_string();
+    if let Some(stripped) = path_str.strip_prefix(r"\\?\") {
+        path_str = stripped.to_string();
+    }
+    Json(json!({ "success": true, "path": path_str })).into_response()
+}
+
+async fn post_project_open_folder(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ProjectNameBody>,
+) -> Response {
+    if is_external_guest(&headers) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
+    }
+    let proj = body.name.trim();
+    if proj.is_empty() {
+        return json_err_status(StatusCode::BAD_REQUEST, "Nombre de proyecto vacío").into_response();
+    }
+    let (proj_dir, _) = match resolve_safe_project_path(&state.runtime.paths.projects_dir, proj, None) {
+        Ok(res) => res,
+        Err(err) => return json_err_status(status_for_core_error(&err), err.to_string()).into_response(),
+    };
+    if !proj_dir.is_dir() {
+        return json_err_status(StatusCode::NOT_FOUND, "Proyecto no encontrado").into_response();
+    }
+    let abs = fs::canonicalize(&proj_dir).unwrap_or(proj_dir);
+    #[cfg(windows)]
+    {
+        let mut p_str = abs.to_string_lossy().to_string();
+        if let Some(stripped) = p_str.strip_prefix(r"\\?\") {
+            p_str = stripped.to_string();
+        }
+        let _ = std::process::Command::new("explorer.exe").arg(&p_str).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = open::that(&abs);
+    }
+    Json(json!({ "success": true })).into_response()
+}
+
+async fn post_project_rename(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<RenameProjectBody>,
+) -> Response {
+    if is_external_guest(&headers) {
+        return json_err_status(StatusCode::FORBIDDEN, "Invitados no pueden renombrar proyectos")
+            .into_response();
+    }
+    let old_name = body.name.trim();
+    let new_name = sanitize_project_folder_name(&body.new_name);
+    if old_name.is_empty() || new_name.is_empty() {
+        return json_err_status(StatusCode::BAD_REQUEST, "Nombre de proyecto inválido").into_response();
+    }
+    let (old_dir, _) = match resolve_safe_project_path(&state.runtime.paths.projects_dir, old_name, None) {
+        Ok(res) => res,
+        Err(err) => return json_err_status(status_for_core_error(&err), err.to_string()).into_response(),
+    };
+    if !old_dir.is_dir() {
+        return json_err_status(StatusCode::NOT_FOUND, "Proyecto no encontrado").into_response();
+    }
+    let (new_dir, _) = match resolve_safe_project_path(&state.runtime.paths.projects_dir, &new_name, None) {
+        Ok(res) => res,
+        Err(err) => return json_err_status(status_for_core_error(&err), err.to_string()).into_response(),
+    };
+    if old_name == new_name {
+        return Json(json!({ "success": true, "name": new_name })).into_response();
+    }
+    if new_dir.exists() {
+        return json_err_status(StatusCode::CONFLICT, "Ya existe un proyecto con ese nombre")
+            .into_response();
+    }
+    if let Err(err) = fs::rename(&old_dir, &new_dir) {
+        return json_err(format!("No se pudo renombrar el proyecto: {err}")).into_response();
+    }
+    if state.runtime.get_shared_project() == old_name {
+        state.runtime.set_shared_project(new_name.clone());
+    }
+    Json(json!({ "success": true, "name": new_name })).into_response()
+}
+
+async fn post_project_duplicate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ProjectNameBody>,
+) -> Response {
+    if is_external_guest(&headers) {
+        return json_err_status(StatusCode::FORBIDDEN, "Invitados no pueden duplicar proyectos")
+            .into_response();
+    }
+    let proj = body.name.trim();
+    if proj.is_empty() {
+        return json_err_status(StatusCode::BAD_REQUEST, "Nombre de proyecto vacío").into_response();
+    }
+    let (src_dir, _) = match resolve_safe_project_path(&state.runtime.paths.projects_dir, proj, None) {
+        Ok(res) => res,
+        Err(err) => return json_err_status(status_for_core_error(&err), err.to_string()).into_response(),
+    };
+    if !src_dir.is_dir() {
+        return json_err_status(StatusCode::NOT_FOUND, "Proyecto no encontrado").into_response();
+    }
+
+    let mut copy_name = format!("{proj}_copia");
+    let mut counter = 2usize;
+    while state.runtime.paths.projects_dir.join(&copy_name).exists() {
+        copy_name = format!("{proj}_copia_{counter}");
+        counter += 1;
+    }
+    let dst_dir = state.runtime.paths.projects_dir.join(&copy_name);
+    if let Err(err) = copy_project_dir_recursive(&src_dir, &dst_dir) {
+        return json_err(format!("No se pudo duplicar el proyecto: {err}")).into_response();
+    }
+    Json(json!({ "success": true, "name": copy_name })).into_response()
+}
+
+async fn post_project_delete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ProjectNameBody>,
+) -> Response {
+    if is_external_guest(&headers) {
+        return json_err_status(StatusCode::FORBIDDEN, "Invitados no pueden eliminar proyectos")
+            .into_response();
+    }
+    let proj = body.name.trim();
+    if proj.is_empty() {
+        return json_err_status(StatusCode::BAD_REQUEST, "Nombre de proyecto vacío").into_response();
+    }
+    let (proj_dir, _) = match resolve_safe_project_path(&state.runtime.paths.projects_dir, proj, None) {
+        Ok(res) => res,
+        Err(err) => return json_err_status(status_for_core_error(&err), err.to_string()).into_response(),
+    };
+    if !proj_dir.is_dir() {
+        return json_err_status(StatusCode::NOT_FOUND, "Proyecto no encontrado").into_response();
+    }
+    if proj_dir == state.runtime.paths.projects_dir {
+        return json_err_status(StatusCode::BAD_REQUEST, "Operación no permitida").into_response();
+    }
+    if let Err(err) = fs::remove_dir_all(&proj_dir) {
+        return json_err(format!("No se pudo eliminar el proyecto: {err}")).into_response();
+    }
+    Json(json!({ "success": true })).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Global Project Search & Multi-File Outline
+// ---------------------------------------------------------------------------
+
+const SEARCH_ALLOWED_EXTS: &[&str] = &["tex", "typ", "bib", "sty", "cls", "txt", "md", "csv"];
+const SEARCH_MAX_MATCHES: usize = 200;
+const SEARCH_MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
+const SEARCH_MAX_LINE_CHARS: usize = 220;
+const OUTLINE_MAX_DEPTH: usize = 8;
+
+#[derive(Deserialize)]
+struct ProjectSearchQuery {
+    name: Option<String>,
+    q: Option<String>,
+    case: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+struct SearchMatch {
+    file: String,
+    line: usize,
+    col: usize,
+    text: String,
+}
+
+fn trim_chars(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let trimmed: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{trimmed}…")
+    } else {
+        trimmed
+    }
+}
+
+fn find_match_char_col(line: &str, needle: &str, case_sensitive: bool) -> Option<usize> {
+    if case_sensitive {
+        line.find(needle).map(|byte_idx| line[..byte_idx].chars().count() + 1)
+    } else {
+        let lower_needle = needle.to_lowercase();
+        let lower_line = line.to_lowercase();
+        let byte_idx = lower_line.find(&lower_needle)?;
+        Some(lower_line[..byte_idx].chars().count() + 1)
+    }
+}
+
+fn search_project_files(
+    proj_dir: &Path,
+    query: &str,
+    case_sensitive: bool,
+) -> (Vec<SearchMatch>, usize, bool) {
+    let mut matches = Vec::new();
+    let mut total = 0usize;
+    let mut truncated = false;
+
+    if query.is_empty() {
+        return (matches, total, truncated);
+    }
+
+    let walker = WalkDir::new(proj_dir)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|entry| {
+            if entry.file_type().is_dir() {
+                let name = entry.file_name().to_string_lossy();
+                if name == ".history" {
+                    return false;
+                }
+            }
+            true
+        });
+
+    for entry in walker.filter_map(|e| e.ok()) {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !SEARCH_ALLOWED_EXTS.contains(&ext.as_str()) {
+            continue;
+        }
+        if let Ok(meta) = fs::metadata(path) {
+            if meta.len() > SEARCH_MAX_FILE_BYTES {
+                continue;
+            }
+        }
+        let Ok(content) = fs::read_to_string(path) else {
+            continue;
+        };
+        let rel = path
+            .strip_prefix(proj_dir)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+
+        for (idx, line) in content.lines().enumerate() {
+            if let Some(col) = find_match_char_col(line, query, case_sensitive) {
+                total += 1;
+                if matches.len() < SEARCH_MAX_MATCHES {
+                    matches.push(SearchMatch {
+                        file: rel.clone(),
+                        line: idx + 1,
+                        col,
+                        text: trim_chars(line.trim(), SEARCH_MAX_LINE_CHARS),
+                    });
+                } else {
+                    truncated = true;
+                }
+            }
+        }
+        if total >= 10_000 {
+            truncated = true;
+            break;
+        }
+    }
+
+    (matches, total, truncated)
+}
+
+async fn get_project_search(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ProjectSearchQuery>,
+) -> Response {
+    let is_guest = is_external_guest(&headers);
+    let proj = q
+        .name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| state.runtime.get_shared_project());
+
+    if guest_project_forbidden(is_guest, &state.runtime, &proj) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
+    }
+
+    let query = q.q.unwrap_or_default();
+    if query.trim().is_empty() {
+        return Json(json!({
+            "success": true,
+            "query": "",
+            "total": 0,
+            "truncated": false,
+            "matches": []
+        }))
+        .into_response();
+    }
+
+    let case_sensitive = matches!(q.case.as_deref(), Some("1") | Some("true"));
+    let (proj_dir, _) = match resolve_safe_project_path(&state.runtime.paths.projects_dir, &proj, None) {
+        Ok(res) => res,
+        Err(err) => return json_err_status(status_for_core_error(&err), err.to_string()).into_response(),
+    };
+    if !proj_dir.is_dir() {
+        return json_err_status(StatusCode::NOT_FOUND, "Proyecto no encontrado").into_response();
+    }
+
+    let query_clone = query.clone();
+    let (matches, total, truncated) =
+        tokio::task::spawn_blocking(move || search_project_files(&proj_dir, &query_clone, case_sensitive))
+            .await
+            .unwrap_or_default();
+
+    Json(json!({
+        "success": true,
+        "query": query,
+        "total": total,
+        "truncated": truncated,
+        "matches": matches
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct ProjectOutlineQuery {
+    name: Option<String>,
+    file: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct OutlineItem {
+    pub level: usize,
+    pub title: String,
+    pub file: String,
+    pub line: usize,
+    pub kind: String,
+}
+
+fn strip_typst_comments_line(line: &str, in_block_comment: &mut bool) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+
+    while i < bytes.len() {
+        if *in_block_comment {
+            if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                *in_block_comment = false;
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+
+        if in_string {
+            let ch = line[i..].chars().next().unwrap();
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            i += ch.len_utf8();
+            continue;
+        }
+
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            break;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            *in_block_comment = true;
+            i += 2;
+            continue;
+        }
+
+        let ch = line[i..].chars().next().unwrap();
+        if ch == '"' {
+            in_string = true;
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn strip_tex_line_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    for i in 0..bytes.len() {
+        if bytes[i] == b'%' {
+            let mut backslashes = 0usize;
+            let mut j = i;
+            while j > 0 && bytes[j - 1] == b'\\' {
+                backslashes += 1;
+                j -= 1;
+            }
+            if backslashes % 2 == 0 {
+                return &line[..i];
+            }
+        }
+    }
+    line
+}
+
+fn normalize_proj_rel(proj_dir: &Path, target: &Path) -> Option<String> {
+    let canon_proj = fs::canonicalize(proj_dir).ok()?;
+    let canon_target = fs::canonicalize(target).ok()?;
+    if !canon_target.starts_with(&canon_proj) || !canon_target.is_file() {
+        return None;
+    }
+    let rel = canon_target.strip_prefix(&canon_proj).ok()?;
+    Some(rel.to_string_lossy().replace('\\', "/"))
+}
+
+fn resolve_include_file(
+    proj_dir: &Path,
+    base_dirs: &[&Path],
+    raw_ref: &str,
+    default_ext: &str,
+) -> Option<(PathBuf, String)> {
+    let trimmed = raw_ref.trim().trim_matches('"').trim_matches('\'');
+    if trimmed.is_empty() {
+        return None;
+    }
+    for base in base_dirs {
+        let candidate = base.join(trimmed);
+        if candidate.is_file() {
+            if let Some(rel) = normalize_proj_rel(proj_dir, &candidate) {
+                return Some((candidate, rel));
+            }
+        }
+        if Path::new(trimmed).extension().is_none() {
+            let with_ext = base.join(format!("{trimmed}.{default_ext}"));
+            if with_ext.is_file() {
+                if let Some(rel) = normalize_proj_rel(proj_dir, &with_ext) {
+                    return Some((with_ext, rel));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_typst_outline_file(
+    proj_dir: &Path,
+    rel_file: &str,
+    visited: &mut HashSet<PathBuf>,
+    depth: usize,
+    items: &mut Vec<OutlineItem>,
+) {
+    if depth > OUTLINE_MAX_DEPTH {
+        return;
+    }
+    let full_path = proj_dir.join(rel_file);
+    let Ok(canon) = fs::canonicalize(&full_path) else {
+        return;
+    };
+    let Ok(canon_proj) = fs::canonicalize(proj_dir) else {
+        return;
+    };
+    if !canon.starts_with(&canon_proj) || !canon.is_file() {
+        return;
+    }
+    if !visited.insert(canon.clone()) {
+        return;
+    }
+
+    let Ok(content) = fs::read_to_string(&canon) else {
+        return;
+    };
+    let heading_eq_re = Regex::new(r"^(=+)\s+(.+)$").expect("valid typst heading regex");
+    let heading_fn_re =
+        Regex::new(r"^#heading\s*(?:\(([^)]*)\))?\s*\[([^\]]+)\]").expect("valid #heading regex");
+    let level_opt_re = Regex::new(r"\blevel\s*:\s*(\d+)").expect("valid level regex");
+    let include_re = Regex::new(r#"#include\s+["']([^"']+)["']"#).expect("valid #include regex");
+
+    let cur_parent = canon.parent().unwrap_or(proj_dir);
+    let mut in_code_block = false;
+    let mut in_block_comment = false;
+
+    for (idx, raw_line) in content.lines().enumerate() {
+        if !in_block_comment && raw_line.trim_start().starts_with("```") {
+            in_code_block = !in_code_block;
+            continue;
+        }
+        if in_code_block {
+            continue;
+        }
+        let cleaned = strip_typst_comments_line(raw_line, &mut in_block_comment);
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if let Some(caps) = heading_eq_re.captures(trimmed) {
+            let level = caps[1].len();
+            let title = caps[2].trim().to_string();
+            if !title.is_empty() {
+                items.push(OutlineItem {
+                    level,
+                    title,
+                    file: rel_file.to_string(),
+                    line: idx + 1,
+                    kind: "heading".to_string(),
+                });
+            }
+        } else if let Some(caps) = heading_fn_re.captures(trimmed) {
+            let level = caps
+                .get(1)
+                .and_then(|opts| level_opt_re.captures(opts.as_str()))
+                .and_then(|lc| lc[1].parse::<usize>().ok())
+                .unwrap_or(1);
+            let title = caps[2].trim().to_string();
+            if !title.is_empty() {
+                items.push(OutlineItem {
+                    level,
+                    title,
+                    file: rel_file.to_string(),
+                    line: idx + 1,
+                    kind: "heading".to_string(),
+                });
+            }
+        }
+
+        for caps in include_re.captures_iter(trimmed) {
+            let raw_inc = &caps[1];
+            if let Some((_, inc_rel)) = resolve_include_file(proj_dir, &[cur_parent], raw_inc, "typ")
+            {
+                parse_typst_outline_file(proj_dir, &inc_rel, visited, depth + 1, items);
+            }
+        }
+    }
+}
+
+/// Public helper for parsing a Typst project outline starting at `root_file`.
+pub fn parse_typst_outline(proj_dir: &Path, root_file: &str) -> Vec<OutlineItem> {
+    let mut visited = HashSet::new();
+    let mut items = Vec::new();
+    parse_typst_outline_file(proj_dir, root_file, &mut visited, 0, &mut items);
+    items
+}
+
+fn extract_tex_command_brace_arg(line: &str, cmd_end_byte: usize) -> Option<String> {
+    let rest = &line[cmd_end_byte..];
+    let bytes = rest.as_bytes();
+    let mut i = 0usize;
+
+    // Skip whitespace
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    // Optional `*`
+    if i < bytes.len() && bytes[i] == b'*' {
+        i += 1;
+    }
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    // Optional `[short title]`
+    if i < bytes.len() && bytes[i] == b'[' {
+        let mut depth = 0usize;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'[' => depth += 1,
+                b']' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        i += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    // Mandatory `{...}`
+    if i >= bytes.len() || bytes[i] != b'{' {
+        return None;
+    }
+    let content_start = i + 1;
+    let mut depth = 1usize;
+    i += 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if i + 1 < bytes.len() => {
+                i += 2;
+                continue;
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(rest[content_start..i].trim().to_string());
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_latex_outline_file(
+    proj_dir: &Path,
+    root_parent: &Path,
+    rel_file: &str,
+    visited: &mut HashSet<PathBuf>,
+    depth: usize,
+    items: &mut Vec<OutlineItem>,
+) {
+    if depth > OUTLINE_MAX_DEPTH {
+        return;
+    }
+    let full_path = proj_dir.join(rel_file);
+    let Ok(canon) = fs::canonicalize(&full_path) else {
+        return;
+    };
+    let Ok(canon_proj) = fs::canonicalize(proj_dir) else {
+        return;
+    };
+    if !canon.starts_with(&canon_proj) || !canon.is_file() {
+        return;
+    }
+    if !visited.insert(canon.clone()) {
+        return;
+    }
+
+    let Ok(content) = fs::read_to_string(&canon) else {
+        return;
+    };
+    let sec_re = Regex::new(r"\\(part|chapter|section|subsection|subsubsection)\b")
+        .expect("valid latex section regex");
+    let inc_re = Regex::new(r"\\(?:input|include)\s*\{([^}]+)\}").expect("valid latex include regex");
+    let cur_parent = canon.parent().unwrap_or(proj_dir);
+
+    for (idx, raw_line) in content.lines().enumerate() {
+        let line = strip_tex_line_comment(raw_line);
+        if line.trim().is_empty() {
+            continue;
+        }
+
+        for mat in sec_re.captures_iter(line) {
+            let full_match = mat.get(0).unwrap();
+            let cmd = &mat[1];
+            if let Some(title) = extract_tex_command_brace_arg(line, full_match.end()) {
+                if !title.is_empty() {
+                    let level = match cmd {
+                        "part" => 0,
+                        "chapter" => 1,
+                        "section" => 1,
+                        "subsection" => 2,
+                        "subsubsection" => 3,
+                        _ => 1,
+                    };
+                    items.push(OutlineItem {
+                        level,
+                        title,
+                        file: rel_file.to_string(),
+                        line: idx + 1,
+                        kind: cmd.to_string(),
+                    });
+                }
+            }
+        }
+
+        for caps in inc_re.captures_iter(line) {
+            let raw_inc = &caps[1];
+            let bases: Vec<&Path> = if root_parent == cur_parent {
+                vec![root_parent]
+            } else {
+                vec![root_parent, cur_parent]
+            };
+            if let Some((_, inc_rel)) = resolve_include_file(proj_dir, &bases, raw_inc, "tex") {
+                parse_latex_outline_file(proj_dir, root_parent, &inc_rel, visited, depth + 1, items);
+            }
+        }
+    }
+}
+
+/// Public helper for parsing a LaTeX project outline starting at `root_file`.
+pub fn parse_latex_outline(proj_dir: &Path, root_file: &str) -> Vec<OutlineItem> {
+    let mut visited = HashSet::new();
+    let mut items = Vec::new();
+    let root_full = proj_dir.join(root_file);
+    let root_canon = fs::canonicalize(&root_full).unwrap_or(root_full);
+    let root_parent = root_canon.parent().unwrap_or(proj_dir).to_path_buf();
+    parse_latex_outline_file(proj_dir, &root_parent, root_file, &mut visited, 0, &mut items);
+
+    let has_chapter = items.iter().any(|item| item.kind == "chapter");
+    if has_chapter {
+        for item in &mut items {
+            match item.kind.as_str() {
+                "section" => item.level = 2,
+                "subsection" => item.level = 3,
+                "subsubsection" => item.level = 4,
+                _ => {}
+            }
+        }
+    }
+
+    items
+}
+
+fn determine_outline_root(proj_dir: &Path, requested_file: Option<&str>) -> String {
+    let meta = ProjectMeta::load(proj_dir);
+    let req = requested_file
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.replace('\\', "/"));
+
+    if let Some(ref rel) = req {
+        let lower = rel.to_ascii_lowercase();
+        let candidate = proj_dir.join(rel);
+        if lower.ends_with(".typ") && candidate.is_file() {
+            return rel.clone();
+        }
+        if lower.ends_with(".tex") && candidate.is_file() {
+            let content = fs::read_to_string(&candidate).unwrap_or_default();
+            return detect_compile_target(proj_dir, rel, &content);
+        }
+    }
+
+    match meta.engine {
+        EngineKind::Typst => {
+            if proj_dir.join("main.typ").is_file() {
+                "main.typ".to_string()
+            } else if proj_dir.join("main.tex").is_file() {
+                "main.tex".to_string()
+            } else {
+                req.unwrap_or_else(|| "main.typ".to_string())
+            }
+        }
+        EngineKind::Latex => {
+            if proj_dir.join("main.tex").is_file() {
+                "main.tex".to_string()
+            } else if proj_dir.join("main.typ").is_file() {
+                "main.typ".to_string()
+            } else {
+                req.unwrap_or_else(|| "main.tex".to_string())
+            }
+        }
+    }
+}
+
+async fn get_project_outline(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ProjectOutlineQuery>,
+) -> Response {
+    let is_guest = is_external_guest(&headers);
+    let proj = q
+        .name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| state.runtime.get_shared_project());
+
+    if guest_project_forbidden(is_guest, &state.runtime, &proj) {
+        return json_err_status(StatusCode::FORBIDDEN, "Acceso no autorizado").into_response();
+    }
+
+    let (proj_dir, _) = match resolve_safe_project_path(&state.runtime.paths.projects_dir, &proj, None) {
+        Ok(res) => res,
+        Err(err) => return json_err_status(status_for_core_error(&err), err.to_string()).into_response(),
+    };
+    if !proj_dir.is_dir() {
+        return json_err_status(StatusCode::NOT_FOUND, "Proyecto no encontrado").into_response();
+    }
+
+    let req_file = q.file.clone();
+    let (root_file, items) = tokio::task::spawn_blocking(move || {
+        let root = determine_outline_root(&proj_dir, req_file.as_deref());
+        let parsed = if root.to_ascii_lowercase().ends_with(".typ") {
+            parse_typst_outline(&proj_dir, &root)
+        } else {
+            parse_latex_outline(&proj_dir, &root)
+        };
+        (root, parsed)
+    })
+    .await
+    .unwrap_or_default();
+
+    Json(json!({
+        "success": true,
+        "root_file": root_file,
+        "items": items
+    }))
+    .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("natex_routes_test_{label}_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn test_parse_typst_outline() {
+        let dir = make_temp_dir("typst_outline");
+        fs::create_dir_all(dir.join("sections")).unwrap();
+        fs::write(
+            dir.join("main.typ"),
+            r#"
+// = Ignored comment heading
+/*
+= Block commented heading
+*/
+```typst
+= Code block heading
+```
+= Intro
+#include "sections/ch1.typ"
+#heading(level: 2)[Appendix]
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("sections/ch1.typ"),
+            "== Background\n=== Details\n#include \"../main.typ\"\n",
+        )
+        .unwrap();
+
+        let items = parse_typst_outline(&dir, "main.typ");
+        let summary: Vec<(usize, &str, &str)> = items
+            .iter()
+            .map(|i| (i.level, i.title.as_str(), i.file.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (1, "Intro", "main.typ"),
+                (2, "Background", "sections/ch1.typ"),
+                (3, "Details", "sections/ch1.typ"),
+                (2, "Appendix", "main.typ"),
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_parse_latex_outline() {
+        let dir = make_temp_dir("latex_outline");
+        fs::create_dir_all(dir.join("chapters")).unwrap();
+        fs::write(
+            dir.join("main.tex"),
+            r#"
+\documentclass{book}
+\begin{document}
+\part{First Part}
+% \chapter{Commented Out}
+\input{chapters/ch1}
+\section*{Conclusion}
+\end{document}
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("chapters/ch1.tex"),
+            r#"
+\chapter{Introduction}
+\section[Short]{Long \LaTeX{} Title}
+\subsection{Subtopic}
+\subsubsection{Deep}
+\input{../main}
+"#,
+        )
+        .unwrap();
+
+        let items = parse_latex_outline(&dir, "main.tex");
+        let summary: Vec<(usize, &str, &str, &str)> = items
+            .iter()
+            .map(|i| (i.level, i.kind.as_str(), i.title.as_str(), i.file.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (0, "part", "First Part", "main.tex"),
+                (1, "chapter", "Introduction", "chapters/ch1.tex"),
+                (2, "section", r"Long \LaTeX{} Title", "chapters/ch1.tex"),
+                (3, "subsection", "Subtopic", "chapters/ch1.tex"),
+                (4, "subsubsection", "Deep", "chapters/ch1.tex"),
+                (2, "section", "Conclusion", "main.tex"),
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

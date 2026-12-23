@@ -1,0 +1,218 @@
+% ============================================================================
+% config/style.sty — Visual theme, colors, and reusable components
+% Compatible with both Tectonic (XeTeX) and TinyTeX (pdfLaTeX)
+% ============================================================================
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{config/style}[2026/01/01 NaTexR LaTeX Guide Style]
+
+% Encoding and safe fonts across both engines
+\RequirePackage[utf8]{inputenc}
+\RequirePackage[T1]{fontenc}
+\RequirePackage{lmodern}
+
+% Margins and typography
+\RequirePackage[a4paper,left=2cm,right=2cm,top=2.1cm,bottom=2cm,headheight=14pt]{geometry}
+\RequirePackage{microtype}
+\RequirePackage{parskip}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+
+% Mathematics
+\RequirePackage{amsmath}
+\RequirePackage{amssymb}
+\RequirePackage{amsthm}
+\RequirePackage{mathtools}
+
+% Images, tables, and multi-column layout
+\RequirePackage{graphicx}
+\RequirePackage{booktabs}
+\RequirePackage{multirow}
+\RequirePackage{array}
+\RequirePackage{multicol}
+\RequirePackage{float}
+\RequirePackage{enumitem}
+\RequirePackage{caption}
+\captionsetup{font=small,labelfont=bf}
+
+% NaTexR palette (matching the Typst handbook)
+\RequirePackage[table]{xcolor}
+\definecolor{natexAccent}{HTML}{FF6B35}
+\definecolor{natexAccentDark}{HTML}{C2410C}
+\definecolor{natexAccentBg}{HTML}{FFF7ED}
+\definecolor{natexAccentBorder}{HTML}{FED7AA}
+
+\definecolor{natexInfo}{HTML}{0284C7}
+\definecolor{natexInfoDark}{HTML}{0369A1}
+\definecolor{natexInfoBg}{HTML}{F0F9FF}
+\definecolor{natexInfoBorder}{HTML}{BAE6FD}
+
+\definecolor{natexOk}{HTML}{059669}
+\definecolor{natexOkDark}{HTML}{047857}
+\definecolor{natexOkBg}{HTML}{ECFDF5}
+\definecolor{natexOkBorder}{HTML}{A7F3D0}
+
+\definecolor{natexThm}{HTML}{6D28D9}
+\definecolor{natexThmBg}{HTML}{F5F3FF}
+\definecolor{natexThmBorder}{HTML}{DDD6FE}
+
+\definecolor{natexCodeBg}{HTML}{F8FAFC}
+\definecolor{natexCodeBorder}{HTML}{CBD5E1}
+\definecolor{natexLatexBg}{HTML}{FEF2F2}
+\definecolor{natexLatexBorder}{HTML}{FECACA}
+\definecolor{natexLatexTxt}{HTML}{B91C1C}
+\definecolor{natexTypBg}{HTML}{ECFEFF}
+\definecolor{natexTypBorder}{HTML}{A5F3FC}
+\definecolor{natexTypTxt}{HTML}{0E7490}
+\definecolor{natexDark}{HTML}{111827}
+\definecolor{natexMuted}{HTML}{64748B}
+
+% Clear English labels
+\renewcommand{\contentsname}{Table of Contents}
+\renewcommand{\listfigurename}{List of Figures}
+\renewcommand{\listtablename}{List of Tables}
+\renewcommand{\figurename}{Figure}
+\renewcommand{\tablename}{Table}
+\renewcommand{\refname}{References}
+
+% Syntax-highlighted code blocks
+\RequirePackage{listings}
+\lstdefinestyle{natexstyle}{
+  backgroundcolor=\color{natexCodeBg},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{natexInfoDark}\bfseries,
+  commentstyle=\color{natexMuted}\itshape,
+  stringstyle=\color{natexOkDark},
+  frame=single,
+  rulecolor=\color{natexCodeBorder},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  aboveskip=8pt,
+  belowskip=8pt,
+  xleftmargin=4pt,
+  xrightmargin=4pt,
+  framesep=6pt,
+}
+\lstset{style=natexstyle}
+
+% Section headings with accent rule (matching Typst)
+\RequirePackage{titlesec}
+\titleformat{\section}
+  {\Large\bfseries\color{natexAccentDark}}
+  {\thesection}{0.6em}{}
+  [\vspace{-4pt}{\color{natexAccent!55}\titlerule[1pt]}]
+\titlespacing*{\section}{0pt}{16pt}{8pt}
+
+\titleformat{\subsection}
+  {\large\bfseries\color{natexDark}}
+  {\thesubsection}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{12pt}{5pt}
+
+% Running headers and footers
+\RequirePackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{natexMuted}Complete \LaTeX{} Guide}
+\fancyhead[R]{\small\color{natexMuted}NaTexR · Interactive Multi-File Handbook}
+\fancyfoot[L]{\small\color{natexMuted}Built in NaTexR with \LaTeX}
+\fancyfoot[R]{\small\color{natexMuted}Page \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{natexCodeBorder}\leaders\hrule height \headrulewidth\hfill}}
+\renewcommand{\footrule}{\hbox to\headwidth{\color{natexCodeBorder}\leaders\hrule height \footrulewidth\hfill}}
+
+% Hyperlinks (load last)
+\RequirePackage{hyperref}
+
+% --- Lightweight reusable callout boxes ---
+\newcommand{\sidebox}[5]{% #1=border #2=bg #3=titleColor #4=title #5=body
+  \par\vspace{7pt}\noindent
+  \setlength{\fboxsep}{0pt}%
+  \fcolorbox{#1}{#2}{%
+    \begin{minipage}{\dimexpr\linewidth-2\fboxrule\relax}%
+      \hbox{\color{#1}\vrule width 3.2pt\hspace{9pt}%
+      \parbox{\dimexpr\linewidth-22pt\relax}{%
+        \vspace{7pt}%
+        {\bfseries\color{#3}#4}\par\vspace{2pt}%
+        #5%
+        \vspace{7pt}%
+      }}%
+    \end{minipage}%
+  }\par\vspace{7pt}%
+}
+
+\newcommand{\note}[2]{%
+  \sidebox{natexInfo}{natexInfoBg}{natexInfoDark}{#1}{#2}%
+}
+
+\newcommand{\tip}[2]{%
+  \sidebox{natexOk}{natexOkBg}{natexOkDark}{#1}{#2}%
+}
+
+\newcommand{\theorem}[2]{%
+  \sidebox{natexThm}{natexThmBg}{natexThm}{Theorem (#1).}{\itshape #2}%
+}
+
+% ISO numeric date independent of system locale
+\newcommand{\guidedate}{\the\year-\ifnum\month<10 0\fi\the\month-\ifnum\day<10 0\fi\the\day}
+
+% Compact side-by-side LaTeX vs Typst comparison card
+\newcommand{\eqcard}[2]{%
+  \par\vspace{5pt}\noindent
+  \begin{minipage}[t]{0.485\linewidth}%
+    \setlength{\fboxsep}{6pt}%
+    \fcolorbox{natexLatexBorder}{natexLatexBg}{%
+      \begin{minipage}{\dimexpr\linewidth-12pt-2\fboxrule\relax}%
+        {\scriptsize\bfseries\color{natexLatexTxt}LATEX}\par\vspace{2pt}%
+        \small\ttfamily #1%
+      \end{minipage}%
+    }%
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.485\linewidth}%
+    \setlength{\fboxsep}{6pt}%
+    \fcolorbox{natexTypBorder}{natexTypBg}{%
+      \begin{minipage}{\dimexpr\linewidth-12pt-2\fboxrule\relax}%
+        {\scriptsize\bfseries\color{natexTypTxt}TYPST EQUIVALENT}\par\vspace{2pt}%
+        \small\ttfamily #2%
+      \end{minipage}%
+    }%
+  \end{minipage}\par\vspace{6pt}%
+}
+
+% Clean university-grade cover page
+\newcommand{\GuideCover}[4]{%
+  \begin{titlepage}
+    \centering
+    \vspace*{2.2cm}
+    \setlength{\fboxsep}{6pt}%
+    \fcolorbox{natexAccent}{natexAccent!14}{%
+      {\footnotesize\bfseries\color{natexAccentDark}\MakeUppercase{#4}}%
+    }
+    \vspace{0.8cm}
+
+    {\fontsize{28}{34}\selectfont\bfseries\color{natexDark} #1 \par}
+    \vspace{0.4cm}
+    {\large\color{natexMuted} #2 \par}
+    \vspace{1.0cm}
+    {\color{natexAccent}\rule{0.40\textwidth}{2pt}\par}
+    \vspace{1.0cm}
+    {\large\bfseries #3 \par}
+    \vspace{4pt}
+    {\normalsize\color{natexMuted} \guidedate \par}
+    \vspace{1.8cm}
+
+    \begin{minipage}{0.84\textwidth}
+      \sidebox{natexAccent}{natexAccentBg}{natexAccentDark}{Getting the most out of NaTexR:}{%
+        \begin{enumerate}[leftmargin=1.4em,itemsep=2pt,topsep=2pt]
+          \item Toggle \textbf{Live} above the right preview pane for automatic rebuilds.
+          \item Browse every folder (\texttt{config/}, \texttt{chapters/}, \texttt{appendices/}, \texttt{img/}).
+          \item Edit any chapter directly: NaTexR detects \texttt{main.tex} and rebuilds the full PDF.
+          \item \textbf{Double-click} anywhere in the PDF to jump to the exact source line (Sync\TeX).
+        \end{enumerate}
+      }
+    \end{minipage}
+    \vfill
+    {\small\color{natexMuted} Works cleanly with both \textbf{Tectonic} and \textbf{Tiny\TeX{} (pdf\LaTeX)} \par}
+  \end{titlepage}
+}

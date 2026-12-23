@@ -1,0 +1,53 @@
+% appendices/05_multi_file.tex
+\section{Multi-File Organization (Overleaf Style)}
+
+For long theses and team reports, splitting content across clean folders keeps source files easy to read and collaborate on. Here is the exact layout of this guide:
+
+\begin{verbatim}
+tutorial_latex_en/
+|-- main.tex                      # Master file (cover, TOC, \input)
+|-- config/
+|   \-- style.sty                 # Colors, callout boxes, fonts, headers
+|-- chapters/
+|   |-- 01_getting_started.tex
+|   |-- 02_mathematics.tex
+|   |-- 03_tables_and_figures.tex
+|   \-- 04_code_and_layout.tex
+|-- appendices/
+|   |-- 05_multi_file.tex
+|   |-- 06_bibliography.tex
+|   \-- references.bib
+\-- img/
+    |-- curva_gaussiana.png
+    |-- comparativa_motores.png
+    \-- arquitectura_multifile.png
+\end{verbatim}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.90\textwidth]{img/arquitectura_multifile.png}
+  \caption{Modular architecture of a multi-file project in NaTexR.}
+  \label{fig:architecture}
+\end{figure}
+
+\subsection{When to Use \texttt{\textbackslash input} vs \texttt{\textbackslash include}}
+
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{@{}lp{5.8cm}p{5.5cm}@{}}
+    \toprule
+    \textbf{Command} & \textbf{Behavior} & \textbf{Best For} \\
+    \midrule
+    \verb|\input{file}|   & Pastes code inline with no automatic page break. & Short sections, appendices, or standalone tables. \\
+    \verb|\include{file}| & Inserts \verb|\clearpage| before and after; supports \verb|\includeonly|. & Long book or thesis chapters. \\
+    \bottomrule
+  \end{tabular}
+  \caption{Comparison between \texttt{\textbackslash input} and \texttt{\textbackslash include} in \LaTeX.}
+  \label{tab:input-include}
+\end{table}
+
+\note{How NaTexR Detects the Root File}{%
+  Add the magic comment \texttt{\% !TeX root = main.tex} at the top of your root or chapter files. Whenever you edit a file inside \texttt{chapters/} or \texttt{appendices/}, NaTexR automatically detects \texttt{main.tex} and rebuilds the entire project.
+}
+
+Cross-references work across all files seamlessly: from this appendix we can refer to Table~\ref{tab:commands}, Equation~\eqref{eq:gauss}, Figure~\ref{fig:engines}, and Table~\ref{tab:input-include}.

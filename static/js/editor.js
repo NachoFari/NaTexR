@@ -3,6 +3,8 @@ let typingTimeout = null;
 let acActiveItems = [];
 let acSelectedIndex = 0;
 let acTriggerInfo = null; // { type, replaceStart, replaceEnd, prefix }
+let acBlurTimer = null;
+let acCaretMirror = null;
 let findMatches = [];
 let findCurrentIdx = -1;
 let findCaseSensitive = false;
@@ -66,26 +68,167 @@ const LATEX_ENVIRONMENTS = [
 ];
 
 const LATEX_COMMANDS = [
+    // Estructura y documento
+    { cmd: '\\part{}', label: '\\part{...}', desc: 'Parte del documento', cursorBack: 1 },
+    { cmd: '\\chapter{}', label: '\\chapter{...}', desc: 'Capítulo (book/report)', cursorBack: 1 },
     { cmd: '\\section{}', label: '\\section{...}', desc: 'Sección principal', cursorBack: 1 },
     { cmd: '\\subsection{}', label: '\\subsection{...}', desc: 'Subsección', cursorBack: 1 },
     { cmd: '\\subsubsection{}', label: '\\subsubsection{...}', desc: 'Sub-subsección', cursorBack: 1 },
+    { cmd: '\\paragraph{}', label: '\\paragraph{...}', desc: 'Párrafo con título', cursorBack: 1 },
+    { cmd: '\\tableofcontents', label: '\\tableofcontents', desc: 'Tabla de contenidos', cursorBack: 0 },
+    { cmd: '\\title{}', label: '\\title{...}', desc: 'Título del documento', cursorBack: 1 },
+    { cmd: '\\author{}', label: '\\author{...}', desc: 'Autor del documento', cursorBack: 1 },
+    { cmd: '\\date{\\today}', label: '\\date{...}', desc: 'Fecha del documento', cursorBack: 0 },
+    { cmd: '\\maketitle', label: '\\maketitle', desc: 'Renderizar portada/título', cursorBack: 0 },
+    { cmd: '\\input{}', label: '\\input{...}', desc: 'Insertar archivo .tex', cursorBack: 1 },
+    { cmd: '\\include{}', label: '\\include{...}', desc: 'Incluir archivo .tex en nueva pág.', cursorBack: 1 },
+    { cmd: '\\usepackage{}', label: '\\usepackage{...}', desc: 'Importar paquete LaTeX', cursorBack: 1 },
+    { cmd: '\\newcommand{}{}', label: '\\newcommand{\\cmd}{def}', desc: 'Definir nuevo comando', cursorBack: 3 },
+    { cmd: '\\footnote{}', label: '\\footnote{...}', desc: 'Nota al pie', cursorBack: 1 },
+    { cmd: '\\begin{align}\n    \n\\end{align}', label: '\\align', desc: 'Entorno ecuaciones alineadas', cursorBack: 12 },
+    // Formato de texto y enlaces
     { cmd: '\\textbf{}', label: '\\textbf{...}', desc: 'Texto en negrita', cursorBack: 1 },
     { cmd: '\\textit{}', label: '\\textit{...}', desc: 'Texto en cursiva', cursorBack: 1 },
+    { cmd: '\\emph{}', label: '\\emph{...}', desc: 'Énfasis (cursiva contextual)', cursorBack: 1 },
+    { cmd: '\\texttt{}', label: '\\texttt{...}', desc: 'Texto monoespaciado', cursorBack: 1 },
     { cmd: '\\underline{}', label: '\\underline{...}', desc: 'Texto subrayado', cursorBack: 1 },
-    { cmd: '\\frac{}{}', label: '\\frac{a}{b}', desc: 'Fracción matemática', cursorBack: 3 },
-    { cmd: '\\sqrt{}', label: '\\sqrt{x}', desc: 'Raíz cuadrada', cursorBack: 1 },
-    { cmd: '\\sum_{i=1}^{n}', label: '\\sum_{i=1}^{n}', desc: 'Sumatoria', cursorBack: 0 },
-    { cmd: '\\int_{a}^{b}', label: '\\int_{a}^{b}', desc: 'Integral definida', cursorBack: 0 },
-    { cmd: '\\lim_{x \\to \\infty}', label: '\\lim_{x \\to \\infty}', desc: 'Límite', cursorBack: 0 },
+    { cmd: '\\textcolor{}{}', label: '\\textcolor{color}{texto}', desc: 'Texto con color', cursorBack: 3 },
+    { cmd: '\\href{}{}', label: '\\href{url}{texto}', desc: 'Hipervínculo con texto', cursorBack: 3 },
+    { cmd: '\\url{}', label: '\\url{...}', desc: 'URL formateada', cursorBack: 1 },
+    { cmd: '\\item ', label: '\\item', desc: 'Elemento de lista', cursorBack: 0 },
+    // Figuras, referencias y bibliografía
     { cmd: '\\includegraphics[width=0.8\\textwidth]{}', label: '\\includegraphics{...}', desc: 'Insertar imagen', cursorBack: 1 },
     { cmd: '\\cite{}', label: '\\cite{...}', desc: 'Cita bibliográfica (.bib)', cursorBack: 1 },
     { cmd: '\\ref{}', label: '\\ref{...}', desc: 'Referencia cruzada (\\label)', cursorBack: 1 },
     { cmd: '\\eqref{}', label: '\\eqref{...}', desc: 'Referencia a ecuación', cursorBack: 1 },
     { cmd: '\\label{}', label: '\\label{...}', desc: 'Etiqueta para referencia', cursorBack: 1 },
     { cmd: '\\caption{}', label: '\\caption{...}', desc: 'Título de figura o tabla', cursorBack: 1 },
-    { cmd: '\\usepackage{}', label: '\\usepackage{...}', desc: 'Importar paquete LaTeX', cursorBack: 1 },
-    { cmd: '\\item ', label: '\\item', desc: 'Elemento de lista', cursorBack: 0 },
-    { cmd: '\\bibliography{}', label: '\\bibliography{...}', desc: 'Archivo BibTeX (.bib)', cursorBack: 1 }
+    { cmd: '\\bibliography{}', label: '\\bibliography{...}', desc: 'Archivo BibTeX (.bib)', cursorBack: 1 },
+    // Matemáticas y tipografía matemática
+    { cmd: '\\frac{}{}', label: '\\frac{a}{b}', desc: 'Fracción matemática', cursorBack: 3 },
+    { cmd: '\\sqrt{}', label: '\\sqrt{x}', desc: 'Raíz cuadrada', cursorBack: 1 },
+    { cmd: '\\sum_{i=1}^{n}', label: '\\sum_{i=1}^{n}', desc: 'Sumatoria', cursorBack: 0 },
+    { cmd: '\\int_{a}^{b}', label: '\\int_{a}^{b}', desc: 'Integral definida', cursorBack: 0 },
+    { cmd: '\\lim_{x \\to \\infty}', label: '\\lim_{x \\to \\infty}', desc: 'Límite', cursorBack: 0 },
+    { cmd: '\\mathbf{}', label: '\\mathbf{...}', desc: 'Negrita matemática', cursorBack: 1 },
+    { cmd: '\\mathrm{}', label: '\\mathrm{...}', desc: 'Romana matemática', cursorBack: 1 },
+    { cmd: '\\mathbb{}', label: '\\mathbb{...}', desc: 'Pizarra (R, N, Z, C)', cursorBack: 1 },
+    { cmd: '\\mathcal{}', label: '\\mathcal{...}', desc: 'Caligráfica matemática', cursorBack: 1 },
+    { cmd: '\\left(  \\right)', label: '\\left( ... \\right)', desc: 'Delimitadores escalables', cursorBack: 8 },
+    { cmd: '\\right', label: '\\right', desc: 'Cierre delimitador escalable', cursorBack: 0 },
+    { cmd: '\\cdot', label: '\\cdot', desc: 'Producto punto', cursorBack: 0 },
+    { cmd: '\\times', label: '\\times', desc: 'Producto cruz / por', cursorBack: 0 },
+    { cmd: '\\partial', label: '\\partial', desc: 'Derivada parcial', cursorBack: 0 },
+    { cmd: '\\nabla', label: '\\nabla', desc: 'Operador nabla / gradiente', cursorBack: 0 },
+    { cmd: '\\infty', label: '\\infty', desc: 'Infinito', cursorBack: 0 },
+    { cmd: '\\approx', label: '\\approx', desc: 'Aproximadamente igual', cursorBack: 0 },
+    { cmd: '\\equiv', label: '\\equiv', desc: 'Equivalente / idéntico', cursorBack: 0 },
+    { cmd: '\\forall', label: '\\forall', desc: 'Para todo', cursorBack: 0 },
+    { cmd: '\\exists', label: '\\exists', desc: 'Existe', cursorBack: 0 },
+    { cmd: '\\leq', label: '\\leq', desc: 'Menor o igual', cursorBack: 0 },
+    { cmd: '\\geq', label: '\\geq', desc: 'Mayor o igual', cursorBack: 0 },
+    { cmd: '\\neq', label: '\\neq', desc: 'Distinto de', cursorBack: 0 },
+    { cmd: '\\rightarrow', label: '\\rightarrow', desc: 'Flecha derecha', cursorBack: 0 },
+    // Letras griegas
+    { cmd: '\\alpha', label: '\\alpha', desc: 'Letra griega alfa', cursorBack: 0 },
+    { cmd: '\\beta', label: '\\beta', desc: 'Letra griega beta', cursorBack: 0 },
+    { cmd: '\\gamma', label: '\\gamma', desc: 'Letra griega gamma', cursorBack: 0 },
+    { cmd: '\\delta', label: '\\delta', desc: 'Letra griega delta', cursorBack: 0 },
+    { cmd: '\\epsilon', label: '\\epsilon', desc: 'Letra griega épsilon', cursorBack: 0 },
+    { cmd: '\\varepsilon', label: '\\varepsilon', desc: 'Letra griega varepsilon', cursorBack: 0 },
+    { cmd: '\\zeta', label: '\\zeta', desc: 'Letra griega zeta', cursorBack: 0 },
+    { cmd: '\\eta', label: '\\eta', desc: 'Letra griega eta', cursorBack: 0 },
+    { cmd: '\\theta', label: '\\theta', desc: 'Letra griega theta', cursorBack: 0 },
+    { cmd: '\\iota', label: '\\iota', desc: 'Letra griega iota', cursorBack: 0 },
+    { cmd: '\\kappa', label: '\\kappa', desc: 'Letra griega kappa', cursorBack: 0 },
+    { cmd: '\\lambda', label: '\\lambda', desc: 'Letra griega lambda', cursorBack: 0 },
+    { cmd: '\\mu', label: '\\mu', desc: 'Letra griega mu', cursorBack: 0 },
+    { cmd: '\\nu', label: '\\nu', desc: 'Letra griega nu', cursorBack: 0 },
+    { cmd: '\\xi', label: '\\xi', desc: 'Letra griega xi', cursorBack: 0 },
+    { cmd: '\\pi', label: '\\pi', desc: 'Letra griega pi', cursorBack: 0 },
+    { cmd: '\\rho', label: '\\rho', desc: 'Letra griega rho', cursorBack: 0 },
+    { cmd: '\\sigma', label: '\\sigma', desc: 'Letra griega sigma', cursorBack: 0 },
+    { cmd: '\\tau', label: '\\tau', desc: 'Letra griega tau', cursorBack: 0 },
+    { cmd: '\\upsilon', label: '\\upsilon', desc: 'Letra griega ípsilon', cursorBack: 0 },
+    { cmd: '\\phi', label: '\\phi', desc: 'Letra griega phi', cursorBack: 0 },
+    { cmd: '\\varphi', label: '\\varphi', desc: 'Letra griega varphi', cursorBack: 0 },
+    { cmd: '\\chi', label: '\\chi', desc: 'Letra griega chi', cursorBack: 0 },
+    { cmd: '\\psi', label: '\\psi', desc: 'Letra griega psi', cursorBack: 0 },
+    { cmd: '\\omega', label: '\\omega', desc: 'Letra griega omega', cursorBack: 0 },
+    { cmd: '\\Gamma', label: '\\Gamma', desc: 'Letra griega Gamma', cursorBack: 0 },
+    { cmd: '\\Delta', label: '\\Delta', desc: 'Letra griega Delta', cursorBack: 0 },
+    { cmd: '\\Theta', label: '\\Theta', desc: 'Letra griega Theta', cursorBack: 0 },
+    { cmd: '\\Lambda', label: '\\Lambda', desc: 'Letra griega Lambda', cursorBack: 0 },
+    { cmd: '\\Pi', label: '\\Pi', desc: 'Letra griega Pi', cursorBack: 0 },
+    { cmd: '\\Sigma', label: '\\Sigma', desc: 'Letra griega Sigma', cursorBack: 0 },
+    { cmd: '\\Phi', label: '\\Phi', desc: 'Letra griega Phi', cursorBack: 0 },
+    { cmd: '\\Psi', label: '\\Psi', desc: 'Letra griega Psi', cursorBack: 0 },
+    { cmd: '\\Omega', label: '\\Omega', desc: 'Letra griega Omega', cursorBack: 0 }
+];
+
+const TYPST_DIRECTIVES = [
+    { cmd: '#set ', label: '#set', desc: 'Configurar regla de estilo' },
+    { cmd: '#show : ', label: '#show', desc: 'Transformar elementos', cursorBack: 2 },
+    { cmd: '#let  = ', label: '#let', desc: 'Declarar variable o función', cursorBack: 3 },
+    { cmd: '#import "": *', label: '#import', desc: 'Importar paquete o módulo', cursorBack: 4 },
+    { cmd: '#include ""', label: '#include', desc: 'Incluir archivo .typ', cursorBack: 1 },
+    { cmd: '#table(\n  columns: 2,\n  [], [],\n)', label: '#table(...)', desc: 'Tabla estructurada', cursorBack: 8 },
+    { cmd: '#figure(\n  image("", width: 70%),\n  caption: [],\n)', label: '#figure(...)', desc: 'Figura con caption', cursorBack: 29 },
+    { cmd: '#image("", width: 75%)', label: '#image(...)', desc: 'Insertar imagen', cursorBack: 14 },
+    { cmd: '#grid(\n  columns: (1fr, 1fr),\n  gutter: 12pt,\n  [], [],\n)', label: '#grid(...)', desc: 'Cuadrícula de layout', cursorBack: 8 },
+    { cmd: '#columns(2)[]', label: '#columns(...)', desc: 'Diseño en columnas', cursorBack: 1 },
+    { cmd: '#outline()', label: '#outline()', desc: 'Tabla de contenidos', cursorBack: 0 },
+    { cmd: '#bibliography("")', label: '#bibliography(...)', desc: 'Bibliografía (.bib / .yml)', cursorBack: 2 },
+    { cmd: '#block[]', label: '#block[...]', desc: 'Contenedor de bloque', cursorBack: 1 },
+    { cmd: '#rect[]', label: '#rect[...]', desc: 'Rectángulo con borde', cursorBack: 1 },
+    { cmd: '#align(center)[]', label: '#align(...)', desc: 'Alineación de contenido', cursorBack: 1 },
+    { cmd: '#text(fill: black)[]', label: '#text(...)', desc: 'Propiedades de texto', cursorBack: 1 },
+    { cmd: '#heading(level: 1)[]', label: '#heading(...)', desc: 'Encabezado explícito', cursorBack: 1 },
+    { cmd: '#pagebreak()', label: '#pagebreak()', desc: 'Salto de página', cursorBack: 0 },
+    { cmd: '#colbreak()', label: '#colbreak()', desc: 'Salto de columna', cursorBack: 0 },
+    { cmd: '#footnote[]', label: '#footnote[...]', desc: 'Nota al pie', cursorBack: 1 },
+    { cmd: '#link("")[]', label: '#link(...)', desc: 'Enlace URL', cursorBack: 4 },
+    { cmd: '#highlight[]', label: '#highlight[...]', desc: 'Resaltado de texto', cursorBack: 1 },
+    { cmd: '#underline[]', label: '#underline[...]', desc: 'Subrayado', cursorBack: 1 },
+    { cmd: '#strike[]', label: '#strike[...]', desc: 'Tachado', cursorBack: 1 },
+    { cmd: '#emph[]', label: '#emph[...]', desc: 'Énfasis / cursiva', cursorBack: 1 },
+    { cmd: '#strong[]', label: '#strong[...]', desc: 'Negrita', cursorBack: 1 },
+    { cmd: '#range(1, 5)', label: '#range(...)', desc: 'Secuencia numérica', cursorBack: 1 },
+    { cmd: '#calc.', label: '#calc', desc: 'Funciones matemáticas', cursorBack: 0 },
+    { cmd: '#rgb("#ff6b35")', label: '#rgb(...)', desc: 'Color RGB/hex', cursorBack: 2 },
+    { cmd: '#luma(120)', label: '#luma(...)', desc: 'Escala de grises', cursorBack: 1 }
+];
+
+const TYPST_MATH_WORDS = [
+    { word: 'integral', desc: 'Integral' },
+    { word: 'sum', desc: 'Sumatoria' },
+    { word: 'prod', desc: 'Productoria' },
+    { word: 'lim', desc: 'Límite' },
+    { word: 'frac', desc: 'Fracción frac(a, b)' },
+    { word: 'sqrt', desc: 'Raíz cuadrada sqrt(x)' },
+    { word: 'mat', desc: 'Matriz mat(a, b; c, d)' },
+    { word: 'vec', desc: 'Vector columna vec(x, y)' },
+    { word: 'cases', desc: 'Función por tramos' },
+    { word: 'dif', desc: 'Diferencial d' },
+    { word: 'partial', desc: 'Derivada parcial' },
+    { word: 'nabla', desc: 'Operador nabla' },
+    { word: 'infinity', desc: 'Infinito' },
+    { word: 'alpha', desc: 'Letra griega alfa' },
+    { word: 'beta', desc: 'Letra griega beta' },
+    { word: 'gamma', desc: 'Letra griega gamma' },
+    { word: 'delta', desc: 'Letra griega delta' },
+    { word: 'theta', desc: 'Letra griega theta' },
+    { word: 'lambda', desc: 'Letra griega lambda' },
+    { word: 'mu', desc: 'Letra griega mu' },
+    { word: 'pi', desc: 'Letra griega pi' },
+    { word: 'sigma', desc: 'Letra griega sigma' },
+    { word: 'omega', desc: 'Letra griega omega' },
+    { word: 'quad', desc: 'Espacio ancho quad' },
+    { word: 'arrow', desc: 'Flecha derecha' },
+    { word: 'approx', desc: 'Aproximadamente igual' },
+    { word: 'equiv', desc: 'Equivalente' },
+    { word: 'forall', desc: 'Para todo' },
+    { word: 'exists', desc: 'Existe' }
 ];
 
 function initEditor() {
@@ -109,6 +252,7 @@ function initEditor() {
     codeEditor.addEventListener('scroll', () => {
         lineNumbers.scrollTop = codeEditor.scrollTop;
         if (window.NaTexSyntaxHighlight) window.NaTexSyntaxHighlight.syncScroll();
+        positionAutocompletePopup();
     });
 
     codeEditor.addEventListener('click', () => {
@@ -116,14 +260,39 @@ function initEditor() {
         updateCursorMetricsOnly();
     });
     codeEditor.addEventListener('keyup', () => updateCursorMetricsOnly());
-    codeEditor.addEventListener('blur', () => {
-        setTimeout(() => hideAutocompletePopup(), 180);
+    codeEditor.addEventListener('focus', () => {
+        if (acBlurTimer) {
+            clearTimeout(acBlurTimer);
+            acBlurTimer = null;
+        }
     });
+    codeEditor.addEventListener('blur', () => {
+        if (acBlurTimer) clearTimeout(acBlurTimer);
+        acBlurTimer = setTimeout(() => {
+            acBlurTimer = null;
+            hideAutocompletePopup();
+        }, 180);
+    });
+
+    const acPopupEl = document.getElementById('editorAutocompletePopup');
+    if (acPopupEl) {
+        acPopupEl.addEventListener('mousedown', (e) => {
+            // Prevent blur race when clicking popup header/padding/scrollbar
+            e.preventDefault();
+        });
+    }
 
     codeEditor.addEventListener('keydown', (e) => {
         isUserTyping = true;
         clearTimeout(typingTimeout);
         typingTimeout = setTimeout(() => { isUserTyping = false; }, 2000);
+
+        // Ctrl+Space -> Forzar popup de autocompletado
+        if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (e.code === 'Space' || e.key === ' ')) {
+            e.preventDefault();
+            updateAutocompleteSuggestions();
+            return;
+        }
 
         // 1. Navegación del popup de autocompletado si está visible
         const acPopup = document.getElementById('editorAutocompletePopup');
@@ -140,7 +309,7 @@ function initEditor() {
                 renderAutocompletePopup();
                 return;
             }
-            if (e.key === 'Enter' || e.key === 'Tab') {
+            if ((e.key === 'Enter' || e.key === 'Tab') && !e.ctrlKey && !e.altKey && !e.metaKey) {
                 e.preventDefault();
                 applyAutocompleteItem(acActiveItems[acSelectedIndex]);
                 return;
@@ -183,7 +352,14 @@ function initEditor() {
             }
         }
 
-        if (e.key === 'Tab') {
+        if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+            // Intentar expandir snippet rápido antes de insertar tabulación
+            if (window.NaTexEditorPro && typeof window.NaTexEditorPro.tryExpandSnippet === 'function') {
+                if (window.NaTexEditorPro.tryExpandSnippet(codeEditor, e)) {
+                    hideAutocompletePopup();
+                    return;
+                }
+            }
             e.preventDefault();
             const start = codeEditor.selectionStart;
             const end = codeEditor.selectionEnd;
@@ -192,6 +368,13 @@ function initEditor() {
             updateLineNumbers();
             triggerAutoSave();
             return;
+        }
+
+        // Auto-pairing delegable a Editor Pro (paréntesis, corchetes, llaves, $, ", Backspace)
+        if (window.NaTexEditorPro && typeof window.NaTexEditorPro.handleAutoPairKey === 'function') {
+            if (window.NaTexEditorPro.handleAutoPairKey(codeEditor, e)) {
+                return;
+            }
         }
 
         // Atajo Ctrl+/ (o Cmd+/) para comentar/descomentar líneas (% en LaTeX, // en Typst)
@@ -256,7 +439,9 @@ function initEditor() {
 
     // Atajos globales para compilar (Ctrl+S, F5) y Buscar/Reemplazar (Ctrl+F, Ctrl+H)
     window.addEventListener('keydown', (e) => {
-        if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S' || e.code === 'KeyS' || e.keyCode === 83)) {
+        if (window.__natexRecordingShortcut) return;
+
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 's' || e.key === 'S' || e.code === 'KeyS' || e.keyCode === 83)) {
             e.preventDefault();
             e.stopPropagation();
             if (typeof compileDocument === 'function') {
@@ -266,16 +451,18 @@ function initEditor() {
         }
 
         if (e.key === 'F5' || e.code === 'F5' || e.keyCode === 116) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (typeof compileDocument === 'function') {
-                compileDocument();
+            if (!e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (typeof compileDocument === 'function') {
+                    compileDocument();
+                }
+                return false;
             }
-            return false;
         }
 
-        // Ctrl+F -> Abrir barra de búsqueda del editor (si estamos en vista editor)
-        if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F' || e.code === 'KeyF')) {
+        // Ctrl+F -> Abrir barra de búsqueda del editor (NO capturar Ctrl+Shift+F -> búsqueda global)
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F' || e.code === 'KeyF')) {
             if (!document.body.classList.contains('view-home')) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -285,7 +472,7 @@ function initEditor() {
         }
 
         // Ctrl+H -> Abrir barra de búsqueda y reemplazo del editor
-        if ((e.ctrlKey || e.metaKey) && (e.key === 'h' || e.key === 'H' || e.code === 'KeyH')) {
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'h' || e.key === 'H' || e.code === 'KeyH')) {
             if (!document.body.classList.contains('view-home')) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -295,7 +482,7 @@ function initEditor() {
         }
 
         // Alt+Z -> Conmutar Word Wrap (si estamos en vista editor)
-        if (e.altKey && (e.key === 'z' || e.key === 'Z')) {
+        if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && (e.key === 'z' || e.key === 'Z')) {
             if (!document.body.classList.contains('view-home')) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -315,11 +502,15 @@ function initEditor() {
     if (window.ResizeObserver && codeEditor) {
         let wrapResizeTimer = null;
         const ro = new ResizeObserver(() => {
-            if (!isWordWrapEnabled) return;
-            clearTimeout(wrapResizeTimer);
-            wrapResizeTimer = setTimeout(() => {
-                updateLineNumbers();
-            }, 35);
+            if (isWordWrapEnabled) {
+                clearTimeout(wrapResizeTimer);
+                wrapResizeTimer = setTimeout(() => {
+                    updateLineNumbers();
+                    positionAutocompletePopup();
+                }, 35);
+            } else {
+                positionAutocompletePopup();
+            }
         });
         ro.observe(codeEditor);
     }
@@ -562,7 +753,7 @@ function replaceAllMatches() {
 }
 
 // =========================================================================
-// PUNTO 2: AUTOCOMPLETADO INTELIGENTE (\begin{...}, \cite{...}, \ref{...}, \cmd)
+// PUNTO 2: AUTOCOMPLETADO INTELIGENTE (LaTeX + Typst + Caret Mirror)
 // =========================================================================
 function collectDocumentLabelsAndBibitems() {
     const code = codeEditor.value || '';
@@ -585,13 +776,149 @@ function collectDocumentLabelsAndBibitems() {
         const bkey = m[1].trim();
         if (bkey && !seenBib.has(bkey)) {
             seenBib.add(bkey);
-            bibitems.push({ key: bkey, type: 'bibitem', title: 'Definido en el documento', file: currentOpenFile || 'main.tex' });
+            bibitems.push({ key: bkey, type: 'bibitem', title: (typeof currentLanguage !== 'undefined' && currentLanguage === 'en') ? 'Defined in document' : 'Definido en el documento', file: currentOpenFile || 'main.tex' });
         }
     }
     return { labels, bibitems };
 }
 
+function collectTypstLabels() {
+    const code = codeEditor.value || '';
+    const labels = [];
+    const seen = new Set();
+    const re = /<([a-zA-Z][a-zA-Z0-9_.:-]*)>/g;
+    let m;
+    while ((m = re.exec(code)) !== null) {
+        const lbl = m[1].trim();
+        if (lbl && !seen.has(lbl)) {
+            seen.add(lbl);
+            labels.push(lbl);
+        }
+    }
+    return labels;
+}
+
+function isInsideTypstMathMode(textBefore) {
+    let count = 0;
+    let inLineComment = false;
+    let inBlockComment = 0;
+    for (let i = 0; i < textBefore.length; i++) {
+        const ch = textBefore[i];
+        const next = textBefore[i + 1];
+        if (inLineComment) {
+            if (ch === '\n') inLineComment = false;
+            continue;
+        }
+        if (inBlockComment > 0) {
+            if (ch === '/' && next === '*') { inBlockComment++; i++; }
+            else if (ch === '*' && next === '/') { inBlockComment--; i++; }
+            continue;
+        }
+        if (ch === '/' && next === '/') { inLineComment = true; i++; continue; }
+        if (ch === '/' && next === '*') { inBlockComment++; i++; continue; }
+        if (ch === '\\') { i++; continue; }
+        if (ch === '$') count++;
+    }
+    return (count % 2) === 1;
+}
+
+function getCaretCoordinatesInEditor(editor, pos) {
+    if (!editor) return null;
+    if (!acCaretMirror) {
+        acCaretMirror = document.createElement('div');
+        acCaretMirror.id = 'editorCaretMirror';
+        acCaretMirror.setAttribute('aria-hidden', 'true');
+        acCaretMirror.style.position = 'fixed';
+        acCaretMirror.style.top = '-9999px';
+        acCaretMirror.style.left = '-9999px';
+        acCaretMirror.style.visibility = 'hidden';
+        acCaretMirror.style.pointerEvents = 'none';
+        acCaretMirror.style.overflow = 'hidden';
+        acCaretMirror.style.contain = 'layout style';
+        document.body.appendChild(acCaretMirror);
+    }
+
+    const cs = window.getComputedStyle(editor);
+    const props = [
+        'boxSizing', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle',
+        'fontVariant', 'letterSpacing', 'wordSpacing', 'lineHeight',
+        'textIndent', 'textTransform', 'paddingTop', 'paddingRight',
+        'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth',
+        'borderBottomWidth', 'borderLeftWidth', 'tabSize'
+    ];
+    for (let i = 0; i < props.length; i++) {
+        acCaretMirror.style[props[i]] = cs[props[i]];
+    }
+    const isNoWrap = editor.classList.contains('no-wrap');
+    acCaretMirror.style.whiteSpace = isNoWrap ? 'pre' : 'pre-wrap';
+    acCaretMirror.style.wordBreak = 'normal';
+    acCaretMirror.style.overflowWrap = isNoWrap ? 'normal' : 'break-word';
+    acCaretMirror.style.width = editor.clientWidth + 'px';
+
+    const textBefore = editor.value.substring(0, pos);
+    acCaretMirror.textContent = textBefore;
+
+    const marker = document.createElement('span');
+    marker.textContent = editor.value.substring(pos, pos + 1) || '\u200b';
+    acCaretMirror.appendChild(marker);
+
+    const lineHeight = parseFloat(cs.lineHeight) || 23;
+    const x = marker.offsetLeft - editor.scrollLeft;
+    const y = marker.offsetTop - editor.scrollTop;
+
+    acCaretMirror.textContent = '';
+    return { x, y, lineHeight };
+}
+
+function positionAutocompletePopup() {
+    const popup = document.getElementById('editorAutocompletePopup');
+    const wrapper = document.getElementById('editorWrapper');
+    if (!popup || !wrapper || !codeEditor || popup.classList.contains('hidden')) return;
+
+    const pos = codeEditor.selectionStart || 0;
+    const coords = getCaretCoordinatesInEditor(codeEditor, pos);
+    if (!coords) return;
+
+    const editorRect = codeEditor.getBoundingClientRect();
+    const wrapperRect = wrapper.getBoundingClientRect();
+
+    // Anchor coordinates relative to #editorWrapper
+    const rawLeft = (editorRect.left - wrapperRect.left) + coords.x;
+    const rawTop = (editorRect.top - wrapperRect.top) + coords.y;
+
+    popup.style.bottom = 'auto';
+    const popupW = popup.offsetWidth || Math.min(440, wrapper.clientWidth - 24);
+    const popupH = popup.offsetHeight || 200;
+
+    // Clamp horizontally inside #editorWrapper
+    const maxLeft = Math.max(8, wrapper.clientWidth - popupW - 12);
+    const left = Math.max(8, Math.min(rawLeft, maxLeft));
+
+    // Place below caret; flip above if overflowing bottom of wrapper or viewport
+    const spaceBelow = wrapper.clientHeight - (rawTop + coords.lineHeight + 4);
+    const vpSpaceBelow = window.innerHeight - (editorRect.top + coords.y + coords.lineHeight + 4);
+    let top;
+    if (spaceBelow < popupH && rawTop > popupH + 8) {
+        top = rawTop - popupH - 4;
+    } else if (vpSpaceBelow < popupH && (editorRect.top + coords.y) > popupH + 16) {
+        top = rawTop - popupH - 4;
+    } else {
+        top = rawTop + coords.lineHeight + 4;
+    }
+
+    const maxTop = Math.max(4, wrapper.clientHeight - popupH - 4);
+    top = Math.max(4, Math.min(top, maxTop));
+
+    popup.style.left = Math.round(left) + 'px';
+    popup.style.top = Math.round(top) + 'px';
+}
+
 function updateAutocompleteSuggestions() {
+    if (window.natexFeaturePrefs && window.natexFeaturePrefs.enable_autocomplete === false) {
+        hideAutocompletePopup();
+        return;
+    }
+    if (!codeEditor) return;
     const pos = codeEditor.selectionStart;
     if (pos !== codeEditor.selectionEnd) {
         hideAutocompletePopup();
@@ -601,6 +928,90 @@ function updateAutocompleteSuggestions() {
     const before = codeEditor.value.substring(0, pos);
     const lineStart = before.lastIndexOf('\n') + 1;
     const lineBefore = before.substring(lineStart);
+    const typstMode = typeof isTypstProject === 'function' && isTypstProject();
+
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    if (typstMode) {
+        // Caso T1: @referencias (labels <...> del documento + claves .bib del proyecto)
+        const atMatch = lineBefore.match(/(?:^|[\s(\[{,;])@([a-zA-Z0-9_.:-]*)$/);
+        if (atMatch) {
+            const prefix = atMatch[1].toLowerCase();
+            const replaceStart = pos - atMatch[1].length;
+            const labels = collectTypstLabels();
+            const projectBibs = Array.isArray(window.projectBibEntries) ? window.projectBibEntries : [];
+
+            const combined = [];
+            const seen = new Set();
+            labels.forEach(lbl => {
+                if (!seen.has(lbl)) {
+                    seen.add(lbl);
+                    combined.push({ key: lbl, desc: (isEn ? 'Label <' : 'Etiqueta <') + lbl + '>' });
+                }
+            });
+            projectBibs.forEach(b => {
+                if (b && b.key && !seen.has(b.key)) {
+                    seen.add(b.key);
+                    combined.push({ key: b.key, desc: b.title ? `${b.title} (${b.type || 'bib'})` : `@${b.type || 'bib'}` });
+                }
+            });
+
+            const matches = combined.filter(item => item.key.toLowerCase().includes(prefix));
+            if (matches.length > 0) {
+                acTriggerInfo = { type: 'typst-ref', replaceStart, replaceEnd: pos };
+                acActiveItems = matches.slice(0, 12).map(item => ({
+                    title: '@' + item.key,
+                    desc: item.desc,
+                    insertText: item.key
+                }));
+                acSelectedIndex = 0;
+                renderAutocompletePopup(isEn ? 'Typst References & Citations (@)' : 'Referencias y Citas Typst (@)');
+                return;
+            }
+        }
+
+        // Caso T2: #directivas y funciones Typst
+        const hashMatch = lineBefore.match(/(?:^|[\s(\[{,;])(#[a-zA-Z_][a-zA-Z0-9_-]*)$/);
+        if (hashMatch) {
+            const prefix = hashMatch[1].toLowerCase();
+            const replaceStart = pos - hashMatch[1].length;
+            const matches = TYPST_DIRECTIVES.filter(d => d.label.toLowerCase().startsWith(prefix) || d.cmd.toLowerCase().startsWith(prefix));
+            if (matches.length > 0) {
+                acTriggerInfo = { type: 'typst-cmd', replaceStart, replaceEnd: pos };
+                acActiveItems = matches.slice(0, 12).map(d => ({
+                    title: d.label,
+                    desc: d.desc,
+                    cmdObj: d
+                }));
+                acSelectedIndex = 0;
+                renderAutocompletePopup(isEn ? 'Typst Directives (#)' : 'Directivas Typst (#)');
+                return;
+            }
+        }
+
+        // Caso T3: Palabras matemáticas dentro de $ ... $
+        if (isInsideTypstMathMode(before)) {
+            const mathMatch = lineBefore.match(/([a-zA-Z]{2,})$/);
+            if (mathMatch) {
+                const prefix = mathMatch[1].toLowerCase();
+                const replaceStart = pos - mathMatch[1].length;
+                const matches = TYPST_MATH_WORDS.filter(w => w.word.toLowerCase().startsWith(prefix) && w.word.toLowerCase() !== prefix);
+                if (matches.length > 0) {
+                    acTriggerInfo = { type: 'typst-math', replaceStart, replaceEnd: pos };
+                    acActiveItems = matches.slice(0, 12).map(w => ({
+                        title: w.word,
+                        desc: w.desc,
+                        insertText: w.word
+                    }));
+                    acSelectedIndex = 0;
+                    renderAutocompletePopup(isEn ? 'Typst Math ($...$)' : 'Matemáticas Typst ($...$)');
+                    return;
+                }
+            }
+        }
+
+        hideAutocompletePopup();
+        return;
+    }
 
     // Caso A: \begin{prefijo
     const beginMatch = lineBefore.match(/\\begin\{([a-zA-Z0-9\*]*)$/);
@@ -619,13 +1030,13 @@ function updateAutocompleteSuggestions() {
                 env
             }));
             acSelectedIndex = 0;
-            renderAutocompletePopup('Entornos LaTeX (Enter o Tab para autocompletar)');
+            renderAutocompletePopup(isEn ? 'LaTeX Environments (Enter or Tab to autocomplete)' : 'Entornos LaTeX (Enter o Tab para autocompletar)');
             return;
         }
     }
 
     // Caso B: \cite{prefijo (soporta múltiples citas separadas por coma \cite{k1,prefijo)
-    const citeMatch = lineBefore.match(/\\(?:cite|parencite|footcite|textcite|citep|citet)\{([^\}]*)$/);
+    const citeMatch = lineBefore.match(/\\(?:cite|parencite|footcite|textcite|citep|citet|autocite|supercite|nocite|Cite)\{([^\}]*)$/);
     if (citeMatch) {
         const fullArg = citeMatch[1];
         const lastComma = fullArg.lastIndexOf(',');
@@ -649,13 +1060,13 @@ function updateAutocompleteSuggestions() {
                 insertText: `${b.key}}`
             }));
             acSelectedIndex = 0;
-            renderAutocompletePopup('Citas Bibliográficas (.bib / \\bibitem)');
+            renderAutocompletePopup(isEn ? 'Bibliography Citations (.bib / \\bibitem)' : 'Citas Bibliográficas (.bib / \\bibitem)');
             return;
         }
     }
 
     // Caso C: \ref{prefijo o \eqref{prefijo
-    const refMatch = lineBefore.match(/\\(?:ref|eqref|autoref|pageref)\{([^\}]*)$/);
+    const refMatch = lineBefore.match(/\\(?:ref|eqref|autoref|pageref|cref|Cref|vref)\{([^\}]*)$/);
     if (refMatch) {
         const prefix = refMatch[1].trim().toLowerCase();
         const replaceStart = pos - refMatch[1].length;
@@ -668,11 +1079,11 @@ function updateAutocompleteSuggestions() {
             acTriggerInfo = { type: 'ref', replaceStart, replaceEnd };
             acActiveItems = matches.slice(0, 12).map(lbl => ({
                 title: lbl,
-                desc: 'Etiqueta \\label{' + lbl + '}',
+                desc: (isEn ? 'Label \\label{' : 'Etiqueta \\label{') + lbl + '}',
                 insertText: `${lbl}}`
             }));
             acSelectedIndex = 0;
-            renderAutocompletePopup('Referencias Cruzadas (\\label)');
+            renderAutocompletePopup(isEn ? 'Cross References (\\label)' : 'Referencias Cruzadas (\\label)');
             return;
         }
     }
@@ -682,21 +1093,151 @@ function updateAutocompleteSuggestions() {
     if (cmdMatch) {
         const prefix = cmdMatch[1].toLowerCase();
         const replaceStart = pos - prefix.length;
-        const matches = LATEX_COMMANDS.filter(c => c.cmd.toLowerCase().startsWith(prefix) && c.cmd.toLowerCase() !== prefix);
+        const matches = LATEX_COMMANDS.filter(c => {
+            const cLower = c.cmd.toLowerCase();
+            const lLower = c.label.toLowerCase();
+            return (cLower.startsWith(prefix) || lLower.startsWith(prefix)) && cLower !== prefix;
+        });
         if (matches.length > 0) {
             acTriggerInfo = { type: 'cmd', replaceStart, replaceEnd: pos };
-            acActiveItems = matches.slice(0, 8).map(c => ({
+            acActiveItems = matches.slice(0, 10).map(c => ({
                 title: c.label,
                 desc: c.desc,
                 cmdObj: c
             }));
             acSelectedIndex = 0;
-            renderAutocompletePopup('Comandos LaTeX (Tab / Enter)');
+            renderAutocompletePopup(isEn ? 'LaTeX Commands (Tab / Enter)' : 'Comandos LaTeX (Tab / Enter)');
             return;
         }
     }
 
     hideAutocompletePopup();
+}
+
+const AC_DESC_EN = {
+    'Lista con viñetas (\\item)': 'Bulleted list (\\item)',
+    'Lista numerada (\\item)': 'Numbered list (\\item)',
+    'Ecuación numerada en bloque': 'Numbered display equation',
+    'Ecuaciones alineadas (&)': 'Aligned equations (&)',
+    'Figura flotante con caption': 'Floating figure with caption',
+    'Tabla flotante con caption': 'Floating table with caption',
+    'Cuadrícula de tabla {c|c}': 'Table grid {c|c}',
+    'Matriz con paréntesis ( )': 'Parenthesized matrix ( )',
+    'Matriz con corchetes [ ]': 'Bracketed matrix [ ]',
+    'Determinante | |': 'Determinant | |',
+    'Función definida por tramos': 'Piecewise function',
+    'Resumen del documento': 'Document abstract',
+    'Diapositiva Beamer': 'Beamer slide',
+    'Columnas en Beamer': 'Beamer columns',
+    'Bloque centrado': 'Centered block',
+    'Cita textual en bloque': 'Block quote',
+    'Texto/código sin formato': 'Unformatted text/code',
+    'Lienzo de dibujo TikZ': 'TikZ drawing canvas',
+    'Parte del documento': 'Document part',
+    'Capítulo (book/report)': 'Chapter (book/report)',
+    'Sección principal': 'Main section',
+    'Subsección': 'Subsection',
+    'Sub-subsección': 'Sub-subsection',
+    'Párrafo con título': 'Titled paragraph',
+    'Tabla de contenidos': 'Table of contents',
+    'Título del documento': 'Document title',
+    'Autor del documento': 'Document author',
+    'Fecha del documento': 'Document date',
+    'Renderizar portada/título': 'Render title block',
+    'Insertar archivo .tex': 'Insert .tex file',
+    'Incluir archivo .tex en nueva pág.': 'Include .tex file on new page',
+    'Importar paquete LaTeX': 'Import LaTeX package',
+    'Definir nuevo comando': 'Define new command',
+    'Nota al pie': 'Footnote',
+    'Entorno ecuaciones alineadas': 'Aligned equations environment',
+    'Texto en negrita': 'Bold text',
+    'Texto en cursiva': 'Italic text',
+    'Énfasis (cursiva contextual)': 'Emphasis (contextual italic)',
+    'Texto monoespaciado': 'Monospace text',
+    'Texto subrayado': 'Underlined text',
+    'Texto con color': 'Colored text',
+    'Hipervínculo con texto': 'Hyperlink with text',
+    'URL formateada': 'Formatted URL',
+    'Elemento de lista': 'List item',
+    'Insertar imagen': 'Insert image',
+    'Cita bibliográfica (.bib)': 'Bibliography citation (.bib)',
+    'Referencia cruzada (\\label)': 'Cross reference (\\label)',
+    'Referencia a ecuación': 'Equation reference',
+    'Etiqueta para referencia': 'Label for reference',
+    'Título de figura o tabla': 'Figure or table caption',
+    'Archivo BibTeX (.bib)': 'BibTeX file (.bib)',
+    'Fracción matemática': 'Math fraction',
+    'Raíz cuadrada': 'Square root',
+    'Sumatoria': 'Summation',
+    'Integral definida': 'Definite integral',
+    'Límite': 'Limit',
+    'Negrita matemática': 'Math bold',
+    'Romana matemática': 'Math roman',
+    'Pizarra (R, N, Z, C)': 'Blackboard bold (R, N, Z, C)',
+    'Caligráfica matemática': 'Math calligraphic',
+    'Delimitadores escalables': 'Scalable delimiters',
+    'Cierre delimitador escalable': 'Closing scalable delimiter',
+    'Producto punto': 'Dot product',
+    'Producto cruz / por': 'Cross product / times',
+    'Derivada parcial': 'Partial derivative',
+    'Operador nabla / gradiente': 'Nabla / gradient operator',
+    'Infinito': 'Infinity',
+    'Aproximadamente igual': 'Approximately equal',
+    'Equivalente / idéntico': 'Equivalent / identical',
+    'Para todo': 'For all',
+    'Existe': 'There exists',
+    'Menor o igual': 'Less than or equal',
+    'Mayor o igual': 'Greater than or equal',
+    'Distinto de': 'Not equal',
+    'Flecha derecha': 'Right arrow',
+    'Configurar regla de estilo': 'Set style rule',
+    'Transformar elementos': 'Transform elements',
+    'Declarar variable o función': 'Declare variable or function',
+    'Importar paquete o módulo': 'Import package or module',
+    'Incluir archivo .typ': 'Include .typ file',
+    'Tabla estructurada': 'Structured table',
+    'Figura con caption': 'Figure with caption',
+    'Cuadrícula de layout': 'Layout grid',
+    'Diseño en columnas': 'Multi-column layout',
+    'Bibliografía (.bib / .yml)': 'Bibliography (.bib / .yml)',
+    'Contenedor de bloque': 'Block container',
+    'Rectángulo con borde': 'Bordered rectangle',
+    'Alineación de contenido': 'Content alignment',
+    'Propiedades de texto': 'Text properties',
+    'Encabezado explícito': 'Explicit heading',
+    'Salto de página': 'Page break',
+    'Salto de columna': 'Column break',
+    'Enlace URL': 'URL link',
+    'Resaltado de texto': 'Text highlight',
+    'Subrayado': 'Underline',
+    'Tachado': 'Strikethrough',
+    'Énfasis / cursiva': 'Emphasis / italic',
+    'Negrita': 'Bold',
+    'Secuencia numérica': 'Number sequence',
+    'Funciones matemáticas': 'Math functions',
+    'Color RGB/hex': 'RGB/hex color',
+    'Escala de grises': 'Grayscale',
+    'Productoria': 'Product',
+    'Fracción frac(a, b)': 'Fraction frac(a, b)',
+    'Raíz cuadrada sqrt(x)': 'Square root sqrt(x)',
+    'Matriz mat(a, b; c, d)': 'Matrix mat(a, b; c, d)',
+    'Vector columna vec(x, y)': 'Column vector vec(x, y)',
+    'Función por tramos': 'Piecewise function',
+    'Diferencial d': 'Differential d',
+    'Operador nabla': 'Nabla operator',
+    'Espacio ancho quad': 'Wide space quad',
+    'Equivalente': 'Equivalent'
+};
+
+function acLocalizeDesc(desc) {
+    if (!desc) return '';
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    if (!isEn) return desc;
+    if (AC_DESC_EN[desc]) return AC_DESC_EN[desc];
+    if (desc.startsWith('Letra griega ')) {
+        return 'Greek letter ' + desc.slice('Letra griega '.length).replace('alfa', 'alpha').replace('épsilon', 'epsilon').replace('ípsilon', 'upsilon');
+    }
+    return desc;
 }
 
 function renderAutocompletePopup(headerTitle) {
@@ -705,7 +1246,8 @@ function renderAutocompletePopup(headerTitle) {
         hideAutocompletePopup();
         return;
     }
-    const currentHeader = headerTitle || popup.getAttribute('data-header') || 'Autocompletado LaTeX';
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    const currentHeader = headerTitle || popup.getAttribute('data-header') || (isEn ? 'Autocomplete' : 'Autocompletado');
     popup.setAttribute('data-header', currentHeader);
 
     let html = `<div class="ac-header"><span style="display:inline-flex;align-items:center;gap:4px;">${typeof window.natexIcon === 'function' ? window.natexIcon('sparkles', 12) : ''}${escapeHtml(currentHeader)}</span><span>Enter/Tab</span></div>`;
@@ -714,16 +1256,22 @@ function renderAutocompletePopup(headerTitle) {
         html += `
             <div class="ac-item${activeClass}" data-idx="${idx}">
                 <span class="ac-item-main">${escapeHtml(item.title)}</span>
-                <span class="ac-item-desc">${escapeHtml(item.desc || '')}</span>
+                <span class="ac-item-desc">${escapeHtml(acLocalizeDesc(item.desc || ''))}</span>
             </div>
         `;
     });
     popup.innerHTML = html;
     popup.classList.remove('hidden');
+    positionAutocompletePopup();
 
     popup.querySelectorAll('.ac-item').forEach(el => {
         el.onmousedown = (e) => {
             e.preventDefault();
+            e.stopPropagation();
+            if (acBlurTimer) {
+                clearTimeout(acBlurTimer);
+                acBlurTimer = null;
+            }
             const idx = parseInt(el.getAttribute('data-idx'), 10);
             if (!isNaN(idx) && acActiveItems[idx]) {
                 applyAutocompleteItem(acActiveItems[idx]);
@@ -739,6 +1287,10 @@ function renderAutocompletePopup(headerTitle) {
 
 function applyAutocompleteItem(item) {
     if (!item || !acTriggerInfo) return;
+    if (acBlurTimer) {
+        clearTimeout(acBlurTimer);
+        acBlurTimer = null;
+    }
     const { type, replaceStart, replaceEnd, indent } = acTriggerInfo;
     const before = codeEditor.value.substring(0, replaceStart);
     const after = codeEditor.value.substring(replaceEnd);
@@ -752,11 +1304,11 @@ function applyAutocompleteItem(item) {
         codeEditor.value = before + block + after;
         const firstLineEnd = replaceStart + `\\begin{${env.name}}${extra}\n`.length + (bodyLines.indexOf('\n') !== -1 ? bodyLines.indexOf('\n') : bodyLines.length);
         codeEditor.selectionStart = codeEditor.selectionEnd = firstLineEnd;
-    } else if ((type === 'cite' || type === 'ref') && item.insertText) {
+    } else if ((type === 'cite' || type === 'ref' || type === 'typst-ref' || type === 'typst-math') && item.insertText) {
         codeEditor.value = before + item.insertText + after;
         const newPos = replaceStart + item.insertText.length;
         codeEditor.selectionStart = codeEditor.selectionEnd = newPos;
-    } else if (type === 'cmd' && item.cmdObj) {
+    } else if ((type === 'cmd' || type === 'typst-cmd') && item.cmdObj) {
         const c = item.cmdObj;
         codeEditor.value = before + c.cmd + after;
         const newPos = replaceStart + c.cmd.length - (c.cursorBack || 0);
@@ -767,6 +1319,7 @@ function applyAutocompleteItem(item) {
     codeEditor.focus();
     updateLineNumbers();
     triggerAutoSave();
+    triggerLivePreviewCompile();
 }
 
 function hideAutocompletePopup() {
@@ -776,22 +1329,27 @@ function hideAutocompletePopup() {
     acTriggerInfo = null;
 }
 
+window.updateAutocompleteSuggestions = updateAutocompleteSuggestions;
+window.hideAutocompletePopup = hideAutocompletePopup;
+window.positionAutocompletePopup = positionAutocompletePopup;
+
 
 let livePreviewTimer = null;
 function triggerLivePreviewCompile() {
     if (typeof livePreviewEnabled === 'undefined' || !livePreviewEnabled) return;
+    if (typeof isTypstProject !== 'function' || !isTypstProject()) return;
     clearTimeout(livePreviewTimer);
-    const delay = (typeof isTypstProject === 'function' && isTypstProject()) ? 180 : 350;
     livePreviewTimer = setTimeout(() => {
-        if (typeof compileDocument === 'function' && typeof livePreviewEnabled !== 'undefined' && livePreviewEnabled) {
+        if (typeof compileDocument === 'function' && typeof livePreviewEnabled !== 'undefined' && livePreviewEnabled && isTypstProject()) {
             compileDocument({ live: true });
         }
-    }, delay);
+    }, 180);
 }
 window.triggerLivePreviewCompile = triggerLivePreviewCompile;
 
 function triggerAutoSave() {
-    editorStatus.innerText = 'Guardando...';
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    editorStatus.innerText = isEn ? 'Saving...' : 'Guardando...';
     editorStatus.style.color = '#FF6B35';
     clearTimeout(autoSaveTimer);
 
@@ -809,11 +1367,13 @@ function triggerAutoSave() {
             const data = await res.json();
             if (data.success) {
                 lastMtime = data.mtime;
-                editorStatus.innerHTML = `Guardado automático ${typeof window.natexIcon === 'function' ? window.natexIcon('check', 12, 'nx-icon-ok') : ''}`;
+                const enNow = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+                editorStatus.innerHTML = `<span data-i18n="status_auto_saved">${enNow ? 'Auto-saved' : 'Guardado automático'}</span> ${typeof window.natexIcon === 'function' ? window.natexIcon('check', 12, 'nx-icon-ok') : ''}`;
                 editorStatus.style.color = '#10B981';
             }
         } catch (err) {
-            editorStatus.innerText = 'Error al auto-guardar';
+            const enNow = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+            editorStatus.innerText = enNow ? 'Auto-save error' : 'Error al auto-guardar';
             editorStatus.style.color = '#EF4444';
             if (typeof handleHeartbeatFailure === 'function') handleHeartbeatFailure();
         }
@@ -839,10 +1399,12 @@ function setupCollaborationPolling() {
                 codeEditor.selectionStart = start;
                 codeEditor.selectionEnd = end;
                 updateLineNumbers();
-                editorStatus.innerHTML = `Sincronizado con colaborador ${typeof window.natexIcon === 'function' ? window.natexIcon('check', 12, 'nx-icon-ok') : ''}`;
+                const enNow = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+                editorStatus.innerHTML = `${enNow ? 'Synced with collaborator' : 'Sincronizado con colaborador'} ${typeof window.natexIcon === 'function' ? window.natexIcon('check', 12, 'nx-icon-ok') : ''}`;
                 editorStatus.style.color = '#10B981';
                 setTimeout(() => {
-                    editorStatus.innerHTML = `Guardado automático ${typeof window.natexIcon === 'function' ? window.natexIcon('check', 12, 'nx-icon-ok') : ''}`;
+                    const enLater = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+                    editorStatus.innerHTML = `<span data-i18n="status_auto_saved">${enLater ? 'Auto-saved' : 'Guardado automático'}</span> ${typeof window.natexIcon === 'function' ? window.natexIcon('check', 12, 'nx-icon-ok') : ''}`;
                 }, 3000);
             }
         } catch (e) {
@@ -857,13 +1419,18 @@ function updateLineNumbers() {
     const lineCount = lines.length;
 
     if (!isWordWrapEnabled) {
-        let numbers = '';
+        let numsHtml = '';
         for (let i = 1; i <= lineCount; i++) {
-            numbers += i + '\n';
+            numsHtml += `<div class="line-num" style="height:23px; line-height:23px;">${i}</div>`;
         }
-        lineNumbers.innerText = numbers;
+        lineNumbers.innerHTML = numsHtml;
         updateEditorMetrics();
-        if (window.NaTexSyntaxHighlight) window.NaTexSyntaxHighlight.refresh();
+        if (window.NaTexSyntaxHighlight) {
+            window.NaTexSyntaxHighlight.refresh();
+            if (typeof window.NaTexSyntaxHighlight.syncErrorGutter === 'function') {
+                window.NaTexSyntaxHighlight.syncErrorGutter();
+            }
+        }
         return;
     }
 
@@ -1151,10 +1718,12 @@ async function syncEditorToPdf() {
             }
 
             const dict = i18n[currentLanguage] || i18n.es;
-            editorStatus.innerHTML = `${typeof window.natexIcon === 'function' ? window.natexIcon('pin', 12) : ''} Línea ${currentLine} → Pág. ${pageNum} ${typeof window.natexIcon === 'function' ? window.natexIcon('check', 12, 'nx-icon-ok') : ''}`;
+            const isEn = currentLanguage === 'en';
+            editorStatus.innerHTML = `${typeof window.natexIcon === 'function' ? window.natexIcon('pin', 12) : ''} ${isEn ? `Line ${currentLine} → p. ${pageNum}` : `Línea ${currentLine} → Pág. ${pageNum}`} ${typeof window.natexIcon === 'function' ? window.natexIcon('check', 12, 'nx-icon-ok') : ''}`;
             editorStatus.style.color = '#10B981';
             setTimeout(() => {
-                editorStatus.innerText = dict.status_auto_saved;
+                const curDict = i18n[currentLanguage] || i18n.es;
+                editorStatus.innerHTML = `<span data-i18n="status_auto_saved">${curDict.status_auto_saved}</span> ${typeof window.natexIcon === 'function' ? window.natexIcon('check', 12, 'nx-icon-ok') : ''}`;
             }, 2500);
         } else {
             showToast(currentLanguage === 'en' ? 'Compile the document first (Ctrl+S) to generate SyncTeX data.' : 'Compila primero el documento (Ctrl+S) para generar los datos de sincronización SyncTeX.', 'info');

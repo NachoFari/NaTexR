@@ -1,0 +1,63 @@
+% chapters/03_tables_and_figures.tex
+\section{Advanced Tables and Figures}
+
+\subsection{Publication-grade tables with \texttt{booktabs}, \texttt{multicolumn}, and \texttt{multirow}}
+Academic \LaTeX{} avoids cluttered vertical rules: the \texttt{booktabs} package (\verb|\toprule|, \verb|\midrule|, \verb|\bottomrule|) produces crisp, readable tables. Table~\ref{tab:engines} summarizes the real benchmarks verified on NaTexR:
+
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    \multirow{2}{*}{\textbf{Engine}} & \multicolumn{2}{c}{\textbf{Verified Benchmarks (Windows x64)}} & \multirow{2}{*}{\textbf{Typst Advantage}} \\
+    \cmidrule(lr){2-3}
+     & \textbf{Peak RAM (MB)} & \textbf{Compile Time (ms)} & \\
+    \midrule
+    Tectonic (\LaTeX) & 64.5 & 3\,625 & Baseline \\
+    Typst 0.15        & \textbf{3.0} & \textbf{190} & \textbf{21.5$\times$ RAM / 19.1$\times$ speed} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Local NaTexR performance and resident memory comparison.}
+  \label{tab:engines}
+\end{table}
+
+\subsection{Embedding images with \texttt{graphicx}}
+Store assets in \texttt{img/} and include them with \verb|\includegraphics[width=...]{...}| inside a floating \texttt{figure} environment:
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.88\textwidth]{img/comparativa_motores.png}
+  \caption{Graphical comparison of peak RAM and compile time between Tectonic and Typst.}
+  \label{fig:engines}
+\end{figure}
+
+\begin{lstlisting}[language=TeX]
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.88\textwidth]{img/comparativa_motores.png}
+  \caption{Peak RAM and compile-time benchmark chart.}
+  \label{fig:engines}
+\end{figure}
+\end{lstlisting}
+
+\subsection{Side-by-side figures using \texttt{minipage}}
+Place two plots side by side reliably across both Tectonic and TinyTeX with a pair of \texttt{minipage} blocks inside a single \texttt{figure}:
+
+\begin{figure}[htbp]
+  \centering
+  \begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{img/curva_gaussiana.png}
+    \par\vspace{2pt}{\footnotesize (a) Gaussian integral $e^{-x^2}$}
+  \end{minipage}\hfill
+  \begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{img/comparativa_motores.png}
+    \par\vspace{2pt}{\footnotesize (b) NaTexR benchmarks}
+  \end{minipage}
+  \caption{Two real figures displayed side by side using \texttt{minipage} environments.}
+  \label{fig:panels}
+\end{figure}
+
+\note{Image Paths in Multi-File Projects}{%
+  In \LaTeX{}, \texttt{\textbackslash includegraphics\{img/...\}} is always resolved relative to the root file (\texttt{main.tex}), even when invoked from inside \texttt{chapters/}. By contrast, Typst resolves \texttt{image(...)} relative to the current \texttt{.typ} file.
+}

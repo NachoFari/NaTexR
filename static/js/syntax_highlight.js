@@ -1354,10 +1354,158 @@
     let lineNumsEl = null;
     let lastCode = null;
     let lastLang = null;
+    let lastDiagSig = '';
     let lastActiveLineNum = -1;
     let rafTimer = null;
     let basePadding = { top: 14, right: 16, bottom: 14, left: 16 };
     let baseLineHeight = 23;
+    let currentDiagnostics = [];
+    let currentDiagnosticsFile = null;
+
+    function normalizeDiagPath(p) {
+        if (!p || typeof p !== 'string') return '';
+        return p.trim().replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+    }
+
+    function squigglesEnabled() {
+        return !(global.natexFeaturePrefs && global.natexFeaturePrefs.enable_error_squiggles === false);
+    }
+
+    function getActiveDiagnosticsMap() {
+        const map = new Map();
+        if (!squigglesEnabled() || currentDiagnostics.length === 0) return map;
+
+        const targetNorm = normalizeDiagPath(currentDiagnosticsFile);
+        const openNorm = normalizeDiagPath(typeof global.currentOpenFile === 'string' ? global.currentOpenFile : '');
+        if (targetNorm && openNorm && targetNorm !== openNorm) {
+            const targetBase = targetNorm.split('/').pop();
+            const openBase = openNorm.split('/').pop();
+            if (targetNorm.includes('/') || openNorm.includes('/') || targetBase !== openBase) {
+                if (targetBase !== openBase) return map;
+                if (targetNorm.includes('/') && openNorm.includes('/')) return map;
+            }
+        }
+
+        for (let i = 0; i < currentDiagnostics.length; i++) {
+            const d = currentDiagnostics[i];
+            const ln = Number(d && d.line);
+            if (!Number.isFinite(ln) || ln < 1) continue;
+            const lineInt = Math.floor(ln);
+            const sev = (d && d.severity === 'warning') ? 'warning' : 'error';
+            const msg = (d && d.message) ? String(d.message) : '';
+            const prev = map.get(lineInt);
+            if (!prev) {
+                map.set(lineInt, { severity: sev, messages: msg ? [msg] : [] });
+            } else {
+                if (sev === 'error') prev.severity = 'error';
+                if (msg && !prev.messages.includes(msg)) prev.messages.push(msg);
+            }
+        }
+        return map;
+    }
+
+    function getDiagSignature(diagMap) {
+        if (!diagMap || diagMap.size === 0) return '';
+        const parts = [];
+        diagMap.forEach((info, ln) => {
+            parts.push(`${ln}:${info.severity}:${info.messages.length}`);
+        });
+        return parts.join('|');
+    }
+
+    /**
+     * Wraps matching 1-based lines in highlighted HTML with diagnostic spans
+     * while preserving valid nesting of multi-line token spans (zero caret drift).
+     */
+    function wrapDiagnosticLines(html, diagMap) {
+        if (!diagMap || diagMap.size === 0 || !html) return html;
+        const lines = html.split('\n');
+        const openTags = [];
+
+        for (let i = 0; i < lines.length; i++) {
+            const lineNum = i + 1;
+            const rawLine = lines[i];
+            const diag = diagMap.get(lineNum);
+
+            const openTagsBefore = openTags.slice();
+            const tagRe = /<\/?span(?:\s[^>]*)?>/g;
+            let m;
+            while ((m = tagRe.exec(rawLine)) !== null) {
+                const tag = m[0];
+                if (tag.startsWith('</')) {
+                    if (openTags.length > 0) openTags.pop();
+                } else {
+                    openTags.push(tag);
+                }
+            }
+
+            if (!diag) continue;
+
+            const cls = diag.severity === 'warning' ? 'nx-diag-warning' : 'nx-diag-error';
+            const titleText = diag.messages.join(' | ');
+            const titleAttr = titleText ? ` title="${escapeHtml(titleText)}"` : '';
+            const closeBefore = '</span>'.repeat(openTagsBefore.length);
+            const reopenBefore = openTagsBefore.join('');
+            const closeAfter = '</span>'.repeat(openTags.length);
+            const reopenAfter = openTags.join('');
+
+            // Keep an empty line safe without changing line height/width
+            const body = rawLine || '';
+            lines[i] = `${closeBefore}<span class="${cls}"${titleAttr}>${reopenBefore}${body}${closeAfter}</span>${reopenAfter}`;
+        }
+
+        return lines.join('\n');
+    }
+
+    function syncErrorGutter() {
+        if (!lineNumsEl) lineNumsEl = document.getElementById('lineNumbers');
+        if (!lineNumsEl) return;
+        const children = lineNumsEl.children;
+        if (!children || children.length === 0) return;
+
+        const diagMap = getActiveDiagnosticsMap();
+        for (let i = 0; i < children.length; i++) {
+            const el = children[i];
+            const ln = i + 1;
+            const diag = diagMap.get(ln);
+            el.classList.remove('has-error', 'has-warning');
+            if (!diag) {
+                if (el.hasAttribute('data-diag-title')) {
+                    el.removeAttribute('title');
+                    el.removeAttribute('data-diag-title');
+                }
+                if (el.hasAttribute('data-diag-bound')) {
+                    el.onclick = null;
+                    el.removeAttribute('data-diag-bound');
+                }
+                continue;
+            }
+            el.classList.add(diag.severity === 'warning' ? 'has-warning' : 'has-error');
+            const msg = diag.messages.join('\n') || (diag.severity === 'warning' ? `Warning on line ${ln}` : `Error on line ${ln}`);
+            el.setAttribute('title', msg);
+            el.setAttribute('data-diag-title', '1');
+            el.setAttribute('data-diag-bound', '1');
+            el.onclick = () => {
+                if (typeof global.jumpToLine === 'function') {
+                    global.jumpToLine(ln);
+                }
+            };
+        }
+    }
+
+    function setErrorDiagnostics(file, errors) {
+        currentDiagnosticsFile = (typeof file === 'string' && file.trim()) ? file.trim() : null;
+        currentDiagnostics = Array.isArray(errors) ? errors.filter(e => e && Number(e.line) >= 1) : [];
+        renderNow(true);
+        syncErrorGutter();
+    }
+
+    function clearErrorDiagnostics() {
+        currentDiagnostics = [];
+        currentDiagnosticsFile = null;
+        renderNow(true);
+        syncErrorGutter();
+    }
 
     function resolveElements() {
         editorEl = document.getElementById('codeEditor');
@@ -1469,21 +1617,28 @@
         if (!resolveElements()) return;
         const code = editorEl.value || '';
         const lang = detectLanguage();
+        const diagMap = getActiveDiagnosticsMap();
+        const diagSig = getDiagSignature(diagMap);
 
-        if (!force && code === lastCode && lang === lastLang) {
+        if (!force && code === lastCode && lang === lastLang && diagSig === lastDiagSig) {
             syncScroll();
             updateActiveLine();
+            syncErrorGutter();
             return;
         }
 
         lastCode = code;
         lastLang = lang;
+        lastDiagSig = diagSig;
         lastActiveLineNum = -1;
 
         highlightPreEl.setAttribute('data-lang', lang);
         if (stackEl) stackEl.setAttribute('data-lang', lang);
 
         let html = highlightCode(code, lang);
+        if (diagMap.size > 0) {
+            html = wrapDiagnosticLines(html, diagMap);
+        }
         // Ensure a trailing newline creates a matching empty visual line just like <textarea>
         if (code.endsWith('\n')) {
             html += ' ';
@@ -1493,6 +1648,7 @@
         syncWrap(!editorEl.classList.contains('no-wrap'));
         syncScroll();
         updateActiveLine();
+        syncErrorGutter();
     }
 
     function refresh(force) {
@@ -1561,6 +1717,10 @@
         updateActiveLine,
         detectLanguage,
         highlightCode,
-        escapeHtml
+        escapeHtml,
+        setErrorDiagnostics,
+        clearErrorDiagnostics,
+        syncErrorGutter
     };
+    global.setEditorErrorDiagnostics = setErrorDiagnostics;
 })(typeof window !== 'undefined' ? window : globalThis);

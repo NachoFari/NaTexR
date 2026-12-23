@@ -1,5 +1,5 @@
 #define MyAppName "NaTexR"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "NachoFari"
 #define MyAppURL "https://github.com/NachoFari/NaTexR"
 #define MyAppExeName "NaTexR.exe"
@@ -44,6 +44,10 @@ Source: "templates_typst\*"; DestDir: "{app}\templates_typst"; Flags: ignorevers
 Source: "compiler\*"; DestDir: "{app}\compiler"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "tools\*"; DestDir: "{app}\tools"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "projects\Mi_Primer_Documento\*"; DestDir: "{app}\projects\Mi_Primer_Documento"; Excludes: ".history\*,*.aux,*.log"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "projects\Tutorial_Typst_ES\*"; DestDir: "{app}\projects\Tutorial_Typst_ES"; Excludes: ".history\*,*.aux,*.log"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "projects\Tutorial_Typst_EN\*"; DestDir: "{app}\projects\Tutorial_Typst_EN"; Excludes: ".history\*,*.aux,*.log"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "projects\Tutorial_LaTeX_ES\*"; DestDir: "{app}\projects\Tutorial_LaTeX_ES"; Excludes: ".history\*,*.aux,*.log"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "projects\Tutorial_LaTeX_EN\*"; DestDir: "{app}\projects\Tutorial_LaTeX_EN"; Excludes: ".history\*,*.aux,*.log"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\natex.ico"

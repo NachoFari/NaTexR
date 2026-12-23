@@ -4,6 +4,7 @@
 (function ensureModularScriptsLoaded() {
     const modules = [
         '/static/js/updater.js',
+        '/static/js/settings_features.js',
         '/static/js/ai_assistant.js',
         '/static/js/voice_tunnel.js',
         '/static/js/dashboard.js',
@@ -258,6 +259,9 @@ async function loadConfigFromServer() {
         if (typeof setThemeEffectsFrequency === 'function' && !isNaN(effectsFreq)) {
             setThemeEffectsFrequency(effectsFreq);
         }
+        if (typeof window.applyServerFeatureConfig === 'function') {
+            window.applyServerFeatureConfig(data);
+        }
     } catch (e) {
         console.warn("No se pudo cargar la configuración:", e);
     }
@@ -462,10 +466,11 @@ function updateEnginePillUI() {
     const isTypst = isTypstProject();
 
     if (pill) {
+        const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
         pill.setAttribute('data-engine', isTypst ? 'typst' : 'latex');
         pill.title = isTypst
-            ? 'Motor: Typst (Compilación instantánea)'
-            : `Motor: LaTeX (${currentLatexCompiler || 'auto'})`;
+            ? (isEn ? 'Engine: Typst (Instant compile)' : 'Motor: Typst (Compilación instantánea)')
+            : (isEn ? `Engine: LaTeX (${currentLatexCompiler || 'auto'})` : `Motor: LaTeX (${currentLatexCompiler || 'auto'})`);
     }
     if (badge) {
         badge.innerHTML = isTypst ? `${appIcon('typst', 12)} Typst` : `${appIcon('latex', 12)} LaTeX`;
@@ -515,9 +520,15 @@ function updateLivePreviewUI() {
     const btn = document.getElementById('btnLivePreviewToggle');
     const lbl = document.getElementById('livePreviewLabel');
     const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+    const isTypst = typeof isTypstProject === 'function' && isTypstProject();
+    if (!isTypst) {
+        livePreviewEnabled = false;
+    }
     if (btn) {
-        btn.classList.toggle('active', !!livePreviewEnabled);
-        btn.setAttribute('aria-pressed', livePreviewEnabled ? 'true' : 'false');
+        btn.classList.toggle('hidden', !isTypst);
+        btn.classList.toggle('active', isTypst && !!livePreviewEnabled);
+        btn.setAttribute('aria-pressed', (isTypst && !!livePreviewEnabled) ? 'true' : 'false');
+        btn.title = isEn ? 'Live preview as you type (Typst only)' : 'Vista previa en vivo al escribir (solo Typst)';
     }
     if (lbl) {
         lbl.innerHTML = `${appIcon('bolt', 12)} ${isEn ? 'Live' : 'Vivo'}`;
@@ -551,7 +562,8 @@ async function loadProject(projName, initialFile = null) {
 
 async function loadProjectCode(projName, targetFile = null) {
     if (typeof editorStatus !== 'undefined' && editorStatus) {
-        editorStatus.innerText = 'Cargando...';
+        const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+        editorStatus.innerText = isEn ? 'Loading...' : 'Cargando...';
     }
 
     if (!targetFile) {
@@ -597,11 +609,11 @@ async function loadProjectCode(projName, targetFile = null) {
         }
 
         currentLatexCompiler = data.compiler || localStorage.getItem(`natex_compiler_${projName}`) || 'auto';
-        const savedLivePref = localStorage.getItem(`natex_live_${projName}`);
-        if (savedLivePref !== null) {
-            livePreviewEnabled = savedLivePref === 'true';
+        if (currentProjectEngine === 'typst') {
+            const savedLivePref = localStorage.getItem(`natex_live_${projName}`);
+            livePreviewEnabled = savedLivePref !== null ? (savedLivePref === 'true') : true;
         } else {
-            livePreviewEnabled = (currentProjectEngine === 'typst');
+            livePreviewEnabled = false;
         }
         updateEnginePillUI();
 
@@ -612,7 +624,8 @@ async function loadProjectCode(projName, targetFile = null) {
         lastMtime = data.mtime || 0;
         if (typeof updateLineNumbers === 'function') updateLineNumbers();
         if (typeof editorStatus !== 'undefined' && editorStatus) {
-            editorStatus.innerHTML = `Guardado automático ${appIcon('check', 12, 'nx-icon-ok')}`;
+            const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+            editorStatus.innerHTML = `<span data-i18n="status_auto_saved">${isEn ? 'Auto-saved' : 'Guardado automático'}</span> ${appIcon('check', 12, 'nx-icon-ok')}`;
             editorStatus.style.color = '#10B981';
         }
 
@@ -675,20 +688,23 @@ async function compileDocument(opts = {}) {
     const errorBox = document.getElementById('errorBox');
     const errorLog = document.getElementById('errorLog');
 
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
     if (!isLive) {
         if (btnCompile) {
-            btnCompile.innerHTML = `<span class="icon">${appIcon('loader', 14, 'nx-spin')}</span> Compilando...`;
+            btnCompile.innerHTML = `<span class="icon">${appIcon('loader', 14, 'nx-spin')}</span> ${isEn ? 'Compiling...' : 'Compilando...'}`;
             btnCompile.style.opacity = '0.7';
         }
         if (btnPdfRecompile) {
-            btnPdfRecompile.innerHTML = `<span class="pdf-recompile-icon">${appIcon('loader', 13, 'nx-spin')}</span> <span>Compilando...</span>`;
+            btnPdfRecompile.innerHTML = `<span class="pdf-recompile-icon">${appIcon('loader', 13, 'nx-spin')}</span> <span>${isEn ? 'Compiling...' : 'Compilando...'}</span>`;
             btnPdfRecompile.style.opacity = '0.75';
         }
     }
     if (editorStatus) {
         const isTypst = isTypstProject();
         const compLabel = isTypst ? 'Typst' : (currentLatexCompiler && currentLatexCompiler !== 'auto' ? currentLatexCompiler : 'LaTeX');
-        editorStatus.innerHTML = isLive ? `${appIcon('bolt', 12)} En vivo (${compLabel})...` : `${appIcon('loader', 12, 'nx-spin')} Compilando con ${compLabel}...`;
+        editorStatus.innerHTML = isLive
+            ? `${appIcon('bolt', 12)} ${isEn ? `Live (${compLabel})...` : `En vivo (${compLabel})...`}`
+            : `${appIcon('loader', 12, 'nx-spin')} ${isEn ? `Compiling with ${compLabel}...` : `Compilando con ${compLabel}...`}`;
         editorStatus.style.color = isLive ? '#10B981' : '#FF6B35';
     }
 
@@ -711,6 +727,10 @@ async function compileDocument(opts = {}) {
         if (data.success) {
             if (errorBox) errorBox.classList.add('hidden');
             if (btnJumpError) btnJumpError.classList.add('hidden');
+            const okDiagnostics = Array.isArray(data.diagnostics) ? data.diagnostics : [];
+            if (typeof window.setEditorErrorDiagnostics === 'function') {
+                window.setEditorErrorDiagnostics(data.compiled_file || currentOpenFile, okDiagnostics);
+            }
             if (isTypstProject() && livePreviewEnabled && typeof renderTypstLivePreview === 'function') {
                 await renderTypstLivePreview({ preserveScroll: isLive, silent: true });
             } else {
@@ -723,20 +743,35 @@ async function compileDocument(opts = {}) {
             }
             if (editorStatus) {
                 if (data.has_warnings) {
-                    editorStatus.innerHTML = `Compilado (con advertencias) ${appIcon('warning', 12, 'nx-icon-warn')}`;
+                    editorStatus.innerHTML = `${isEn ? 'Compiled (with warnings)' : 'Compilado (con advertencias)'} ${appIcon('warning', 12, 'nx-icon-warn')}`;
                     editorStatus.style.color = '#F59E0B';
                 } else {
-                    editorStatus.innerHTML = isLive ? `${appIcon('bolt', 12)} Actualizado ${appIcon('check', 12, 'nx-icon-ok')}` : `Compilado con éxito ${appIcon('check', 12, 'nx-icon-ok')}`;
+                    editorStatus.innerHTML = isLive
+                        ? `${appIcon('bolt', 12)} ${isEn ? 'Updated' : 'Actualizado'} ${appIcon('check', 12, 'nx-icon-ok')}`
+                        : `${isEn ? 'Compiled successfully' : 'Compilado con éxito'} ${appIcon('check', 12, 'nx-icon-ok')}`;
                     editorStatus.style.color = '#10B981';
                 }
                 setTimeout(() => {
-                    editorStatus.innerHTML = `Guardado automático ${appIcon('check', 12, 'nx-icon-ok')}`;
+                    const enNow = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
+                    editorStatus.innerHTML = `<span data-i18n="status_auto_saved">${enNow ? 'Auto-saved' : 'Guardado automático'}</span> ${appIcon('check', 12, 'nx-icon-ok')}`;
                     editorStatus.style.color = '';
                 }, isLive ? 1800 : 3500);
             }
         } else {
-            if (errorLog) errorLog.innerText = data.log || 'Error desconocido';
+            if (errorLog) errorLog.innerText = data.log || (isEn ? 'Unknown error' : 'Error desconocido');
             if (errorBox) errorBox.classList.remove('hidden');
+            const errDiagnostics = (Array.isArray(data.diagnostics) && data.diagnostics.length > 0)
+                ? data.diagnostics
+                : (data.error_line && Number.isInteger(data.error_line) && data.error_line > 0
+                    ? [{
+                        line: data.error_line,
+                        message: String(data.log || (isEn ? 'Compilation error' : 'Error de compilación')).split('\n').slice(0, 3).join(' ').trim(),
+                        severity: 'error'
+                    }]
+                    : []);
+            if (typeof window.setEditorErrorDiagnostics === 'function') {
+                window.setEditorErrorDiagnostics(data.compiled_file || currentOpenFile, errDiagnostics);
+            }
             if (btnJumpError) {
                 if (data.error_line && Number.isInteger(data.error_line) && data.error_line > 0) {
                     const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
@@ -752,7 +787,9 @@ async function compileDocument(opts = {}) {
                 }
             }
             if (editorStatus) {
-                editorStatus.innerText = isTypstProject() ? 'Error en código Typst' : 'Error en código LaTeX';
+                editorStatus.innerText = isTypstProject()
+                    ? (isEn ? 'Typst code error' : 'Error en código Typst')
+                    : (isEn ? 'LaTeX code error' : 'Error en código LaTeX');
                 editorStatus.style.color = '#EF4444';
             }
         }
@@ -764,7 +801,7 @@ async function compileDocument(opts = {}) {
         if (!isLive) {
             const dict = (typeof i18n !== 'undefined' && i18n[currentLanguage]) ? i18n[currentLanguage] : (typeof i18n !== 'undefined' ? i18n.es : {});
             if (btnCompile) {
-                btnCompile.innerHTML = `<span class="icon">${appIcon('bolt', 14)}</span> <span class="btn-text">${dict?.btn_compile || 'Compilar'}</span>`;
+                btnCompile.innerHTML = `<span class="icon">${appIcon('bolt', 14)}</span> <span class="btn-text" data-i18n="btn_compile">${dict?.btn_compile || (isEn ? 'Compile' : 'Compilar')}</span>`;
                 btnCompile.style.opacity = '1';
             }
             if (btnPdfRecompile) {
@@ -796,8 +833,9 @@ async function renderTypstLivePreview(opts = {}) {
     const errorLog = document.getElementById('errorLog');
     const btnJumpError = document.getElementById('btnJumpErrorLine');
 
+    const isEn = typeof currentLanguage !== 'undefined' && currentLanguage === 'en';
     if (editorStatus && !opts.silent) {
-        editorStatus.innerHTML = `${appIcon('bolt', 12)} En vivo (Typst)...`;
+        editorStatus.innerHTML = `${appIcon('bolt', 12)} ${isEn ? 'Live (Typst)...' : 'En vivo (Typst)...'}`;
         editorStatus.style.color = '#10B981';
     }
 
@@ -816,6 +854,9 @@ async function renderTypstLivePreview(opts = {}) {
         if (data.success && Array.isArray(data.pages) && data.pages.length > 0) {
             if (errorBox) errorBox.classList.add('hidden');
             if (btnJumpError) btnJumpError.classList.add('hidden');
+            if (typeof window.setEditorErrorDiagnostics === 'function') {
+                window.setEditorErrorDiagnostics(data.compiled_file || currentOpenFile, Array.isArray(data.diagnostics) ? data.diagnostics : []);
+            }
 
             const emptyState = document.getElementById('emptyState');
             const pdfViewer = document.getElementById('pdfViewer');
@@ -843,7 +884,7 @@ async function renderTypstLivePreview(opts = {}) {
                     }
                     card.setAttribute('data-page', String(i + 1));
                     card.innerHTML = data.pages[i];
-                    card.title = 'Doble clic para saltar al código fuente';
+                    card.title = isEn ? 'Double-click to jump to source code' : 'Doble clic para saltar al código fuente';
                     card.style.cursor = 'text';
                     const pageNum = i + 1;
                     card.ondblclick = (ev) => {
@@ -886,22 +927,36 @@ async function renderTypstLivePreview(opts = {}) {
             }
             lastTypstSvgPages = data.pages;
             if (editorStatus && !opts.silent) {
-                editorStatus.innerHTML = data.has_warnings ? `${appIcon('bolt', 12)} Actualizado (avisos) ${appIcon('warning', 12, 'nx-icon-warn')}` : `${appIcon('bolt', 12)} En vivo ${appIcon('check', 12, 'nx-icon-ok')}`;
+                editorStatus.innerHTML = data.has_warnings
+                    ? `${appIcon('bolt', 12)} ${isEn ? 'Updated (warnings)' : 'Actualizado (avisos)'} ${appIcon('warning', 12, 'nx-icon-warn')}`
+                    : `${appIcon('bolt', 12)} ${isEn ? 'Live' : 'En vivo'} ${appIcon('check', 12, 'nx-icon-ok')}`;
                 editorStatus.style.color = data.has_warnings ? '#F59E0B' : '#10B981';
             }
         } else {
             // Keep last valid Typst SVG pages visible while showing diagnostic banner
-            if (errorLog) errorLog.innerText = data.log || 'Error de sintaxis Typst';
+            if (errorLog) errorLog.innerText = data.log || (isEn ? 'Typst syntax error' : 'Error de sintaxis Typst');
             if (errorBox) errorBox.classList.remove('hidden');
+            const liveDiagnostics = (Array.isArray(data.diagnostics) && data.diagnostics.length > 0)
+                ? data.diagnostics
+                : (data.error_line && data.error_line > 0
+                    ? [{
+                        line: data.error_line,
+                        message: String(data.log || (isEn ? 'Typst syntax error' : 'Error de sintaxis Typst')).split('\n').slice(0, 3).join(' ').trim(),
+                        severity: 'error'
+                    }]
+                    : []);
+            if (typeof window.setEditorErrorDiagnostics === 'function') {
+                window.setEditorErrorDiagnostics(data.compiled_file || currentOpenFile, liveDiagnostics);
+            }
             if (btnJumpError && data.error_line && data.error_line > 0) {
-                btnJumpError.innerHTML = `${appIcon('target', 13)} Ir a Línea ${data.error_line}`;
+                btnJumpError.innerHTML = isEn ? `${appIcon('target', 13)} Go to Line ${data.error_line}` : `${appIcon('target', 13)} Ir a Línea ${data.error_line}`;
                 btnJumpError.classList.remove('hidden');
                 btnJumpError.onclick = () => {
                     if (typeof jumpToLine === 'function') jumpToLine(data.error_line);
                 };
             }
             if (editorStatus) {
-                editorStatus.innerText = 'Error en código Typst';
+                editorStatus.innerText = isEn ? 'Typst code error' : 'Error en código Typst';
                 editorStatus.style.color = '#EF4444';
             }
         }
@@ -1693,14 +1748,6 @@ function setupEventListeners() {
         navBtn.onclick = () => switchSettingsTab(navBtn.getAttribute('data-settings-tab'));
     });
 
-    const btnSettingsReplaySplash = document.getElementById('btnSettingsReplaySplash');
-    if (btnSettingsReplaySplash && typeof replaySplashIntro === 'function') {
-        btnSettingsReplaySplash.onclick = () => {
-            if (modalSettings) modalSettings.classList.add('hidden');
-            replaySplashIntro();
-        };
-    }
-
     document.querySelectorAll('.theme-card-option').forEach(opt => {
         opt.onclick = () => applyTheme(opt.getAttribute('data-theme'));
     });
@@ -1756,6 +1803,12 @@ function setupEventListeners() {
             localStorage.setItem('natex_word_wrap', wrapEnabled ? 'true' : 'false');
             localStorage.setItem('natex_theme_effects', effectsEnabled ? 'true' : 'false');
             localStorage.setItem('natex_theme_effects_freq', String(effectsFreq));
+            if (typeof window.saveFeaturePrefsLocal === 'function') {
+                window.saveFeaturePrefsLocal();
+            }
+            const featurePayload = (typeof window.getFeatureConfigPayload === 'function')
+                ? window.getFeatureConfigPayload()
+                : {};
 
             await fetch('/api/config', {
                 method: 'POST',
@@ -1775,7 +1828,8 @@ function setupEventListeners() {
                     auto_check_updates: autoCheck,
                     word_wrap: wrapEnabled,
                     theme_effects: effectsEnabled,
-                    theme_effects_frequency: effectsFreq
+                    theme_effects_frequency: effectsFreq,
+                    ...featurePayload
                 })
             });
             if (typeof updateAiBadge === 'function') updateAiBadge(provider);
@@ -1795,6 +1849,7 @@ function setupEventListeners() {
     const btnLiveToggle = document.getElementById('btnLivePreviewToggle');
     if (btnLiveToggle) {
         btnLiveToggle.onclick = () => {
+            if (typeof isTypstProject !== 'function' || !isTypstProject()) return;
             livePreviewEnabled = !livePreviewEnabled;
             localStorage.setItem(`natex_live_${currentProject}`, livePreviewEnabled ? 'true' : 'false');
             updateLivePreviewUI();

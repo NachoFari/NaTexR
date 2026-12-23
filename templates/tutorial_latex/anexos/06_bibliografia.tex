@@ -1,0 +1,17 @@
+% anexos/06_bibliografia.tex
+\section{Bibliografía y Citas con Bib\TeX}
+
+Una de las mayores fortalezas de \LaTeX{} es la gestión automática de referencias mediante archivos \texttt{.bib}. Solo necesitas agregar la entrada en \texttt{anexos/referencias.bib} y citarla con \verb|\cite{clave}|:
+
+\begin{itemize}[itemsep=3pt]
+  \item El sistema \TeX{} original fue creado por Donald Knuth~\cite{knuth1984}.
+  \item La guía clásica de \LaTeX{} fue escrita por Leslie Lamport~\cite{lamport1994}.
+  \item Para un enfoque moderno programable compatible con Bib\TeX, consulta la tesis de Typst~\cite{madje2022}.
+\end{itemize}
+
+\tip{Compilación automática de citas}{%
+  Al usar \textbf{Tectonic}, Bib\TeX{} y las pasadas necesarias para resolver referencias cruzadas se ejecutan automáticamente. Si usas \textbf{Tiny\TeX{} (pdf\LaTeX)}, ejecuta la secuencia \texttt{pdflatex} $\to$ \texttt{bibtex} $\to$ \texttt{pdflatex} $\to$ \texttt{pdflatex}.
+}
+
+\bibliographystyle{plain}
+\bibliography{anexos/referencias}

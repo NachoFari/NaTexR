@@ -1,0 +1,63 @@
+% capitulos/03_tablas_y_figuras.tex
+\section{Tablas Avanzadas y Figuras}
+
+\subsection{Tablas profesionales con \texttt{booktabs}, \texttt{multicolumn} y \texttt{multirow}}
+En \LaTeX{} académico se evita el exceso de líneas verticales: el paquete \texttt{booktabs} (\verb|\toprule|, \verb|\midrule|, \verb|\bottomrule|) produce tablas limpias de calidad editorial. La Tabla~\ref{tab:motores} muestra los benchmarks reales verificados en NaTexR:
+
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    \multirow{2}{*}{\textbf{Motor}} & \multicolumn{2}{c}{\textbf{Benchmarks verificados (Windows x64)}} & \multirow{2}{*}{\textbf{Ventaja Typst}} \\
+    \cmidrule(lr){2-3}
+     & \textbf{RAM pico (MB)} & \textbf{Compilación (ms)} & \\
+    \midrule
+    Tectonic (\LaTeX) & 64.5 & 3\,625 & Referencia \\
+    Typst 0.15        & \textbf{3.0} & \textbf{190} & \textbf{21.5$\times$ RAM / 19.1$\times$ tiempo} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Comparativa de rendimiento y consumo de memoria medida localmente en NaTexR.}
+  \label{tab:motores}
+\end{table}
+
+\subsection{Insertar imágenes con \texttt{graphicx}}
+Las figuras almacenadas en la carpeta \texttt{img/} se incrustan con \verb|\includegraphics[width=...]{...}| dentro de un entorno flotante \texttt{figure}:
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.88\textwidth]{img/comparativa_motores.png}
+  \caption{Comparativa gráfica de memoria RAM y tiempo de compilación entre Tectonic y Typst.}
+  \label{fig:motores}
+\end{figure}
+
+\begin{lstlisting}[language=TeX]
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.88\textwidth]{img/comparativa_motores.png}
+  \caption{Comparativa grafica de memoria y tiempo.}
+  \label{fig:motores}
+\end{figure}
+\end{lstlisting}
+
+\subsection{Dos figuras lado a lado con \texttt{minipage}}
+Para mostrar dos gráficos en paralelo sin depender de configuraciones complejas, combina dos bloques \texttt{minipage} dentro de un único entorno \texttt{figure}:
+
+\begin{figure}[htbp]
+  \centering
+  \begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{img/curva_gaussiana.png}
+    \par\vspace{2pt}{\footnotesize (a) Integral gaussiana $e^{-x^2}$}
+  \end{minipage}\hfill
+  \begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{img/comparativa_motores.png}
+    \par\vspace{2pt}{\footnotesize (b) Benchmarks NaTexR}
+  \end{minipage}
+  \caption{Composición lado a lado de dos imágenes reales utilizando entornos \texttt{minipage}.}
+  \label{fig:paneles}
+\end{figure}
+
+\nota{Rutas de imágenes en proyectos multi-archivo}{%
+  En \LaTeX{}, la ruta de \texttt{\textbackslash includegraphics\{img/...\}} siempre se resuelve respecto al archivo maestro (\texttt{main.tex}), incluso cuando escribes el código dentro de \texttt{capitulos/}. Esto es distinto a Typst, donde las rutas son relativas al archivo actual.
+}

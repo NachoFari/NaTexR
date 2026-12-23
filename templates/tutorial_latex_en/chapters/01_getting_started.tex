@@ -1,0 +1,54 @@
+% chapters/01_getting_started.tex
+\section{Getting Started with \LaTeX}
+
+\LaTeX{} is the established standard across universities and scientific journals for producing theses, papers, and lab reports with publication-grade typography. Every document has two distinct parts: the \textbf{preamble} (before \verb|\begin{document}|, where packages and styles are loaded) and the \textbf{body} (where your prose, math, and figures live).
+
+\subsection{Section hierarchy and typography}
+Structure documents with \verb|\section{...}|, \verb|\subsection{...}|, and \verb|\subsubsection{...}|. For an \emph{unnumbered} heading (such as a Preface), append an asterisk: \verb|\section*{Preface}|.
+
+\begin{itemize}[itemsep=3pt]
+  \item Combine \textbf{bold} (\verb|\textbf{}|), \textit{italic} (\verb|\textit{}|), \underline{underline} (\verb|\underline{}|), \textsc{small caps} (\verb|\textsc{}|), and \texttt{code} (\verb|\texttt{}|).
+  \item Insert footnotes with \verb|\footnote{...}|\footnote{Footnotes are straightforward in \LaTeX.}.
+  \item Create clickable links using \texttt{hyperref}: \href{https://www.latex-project.org/}{Official \LaTeX{} Project}.
+  \item Nest lists naturally with \texttt{itemize} and \texttt{enumerate}:
+  \begin{enumerate}[itemsep=2pt]
+    \item Configure margins, fonts, and colors in the preamble or a \texttt{.sty} file.
+    \item Split chapters into modular files using \verb|\input{...}|.
+  \end{enumerate}
+\end{itemize}
+
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    \textbf{Concept} & \textbf{\LaTeX{} Command} & \textbf{Typst Equivalent} \\
+    \midrule
+    Section / subsection & \verb|\section{A}| / \verb|\subsection{B}| & \texttt{= A} / \texttt{== B} \\
+    Bold / italic & \verb|\textbf{a}| / \verb|\textit{a}| & \texttt{*a*} / \texttt{\_a\_} \\
+    Display equation & \verb|\begin{equation}...\end{equation}| & \texttt{\$ a + b \$} \\
+    Label / reference & \verb|\label{eq:a}| / \verb|\eqref{eq:a}| & \texttt{<eq-a>} / \texttt{@eq-a} \\
+    Citation & \verb|\cite{knuth1984}| & \texttt{@knuth1984} \\
+    Include file & \verb|\input{ch1.tex}| & \texttt{\#include "ch1.typ"} \\
+    Import style & \verb|\usepackage{config/style}| & \texttt{\#import "config/style.typ": *} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Quick reference of essential \LaTeX{} commands alongside Typst equivalents.}
+  \label{tab:commands}
+\end{table}
+
+\note{Golden Rule to Avoid \LaTeX{} Errors}{%
+  Every \texttt{\textbackslash begin\{env\}} must be closed with a matching \texttt{\textbackslash end\{env\}}. Remember that characters such as \texttt{\%}, \texttt{\$}, \texttt{\&}, \texttt{\_}, and \texttt{\#} are reserved and must be escaped with a backslash (\texttt{\textbackslash \%}, \texttt{\textbackslash \&}, etc.).
+}
+
+\subsection{Minimal Comparison: \LaTeX{} vs Typst}
+
+\eqcard{%
+  \textbackslash documentclass\{article\}\\
+  \textbackslash begin\{document\}\\
+  \textbackslash section\{Hello\}\\
+  Text in \textbackslash textbf\{bold\}.\\
+  \textbackslash end\{document\}%
+}{%
+  = Hello\\
+  Text in *bold*.%
+}

@@ -1,6 +1,7 @@
 //! Configuration management, application paths, engine metadata, and runtime session state.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::net::{TcpListener, UdpSocket};
@@ -9,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-pub const APP_VERSION: &str = "2.0.0-alpha.1";
+pub const APP_VERSION: &str = "1.1.0";
 pub const GITHUB_REPO: &str = "NachoFari/NaTexR";
 
 #[cfg(windows)]
@@ -91,6 +92,16 @@ pub struct ProjectMeta {
     pub engine: EngineKind,
     pub latex_compiler: LatexCompiler,
     pub tags: Vec<String>,
+    /// Engine automatically resolved by `Auto` mode after probing available compilers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_resolved_engine: Option<LatexCompiler>,
+    /// Number of multi-engine probe runs performed in `Auto` mode for this project.
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    pub auto_probe_count: u8,
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
 }
 
 impl ProjectMeta {
@@ -122,6 +133,8 @@ impl ProjectMeta {
             engine,
             latex_compiler: LatexCompiler::Auto,
             tags: Vec::new(),
+            auto_resolved_engine: None,
+            auto_probe_count: 0,
         }
     }
 
@@ -257,6 +270,14 @@ pub struct AppConfig {
     pub theme_effects: bool,
     #[serde(default = "default_theme_effects_frequency")]
     pub theme_effects_frequency: u32,
+    #[serde(default = "default_true")]
+    pub auto_install_packages: bool,
+    #[serde(default = "default_true")]
+    pub auto_bibtex_multipass: bool,
+    #[serde(default)]
+    pub feature_prefs: HashMap<String, bool>,
+    #[serde(default)]
+    pub custom_keybindings: HashMap<String, String>,
 }
 
 impl Default for AppConfig {
@@ -278,6 +299,10 @@ impl Default for AppConfig {
             word_wrap: default_true(),
             theme_effects: default_true(),
             theme_effects_frequency: default_theme_effects_frequency(),
+            auto_install_packages: default_true(),
+            auto_bibtex_multipass: default_true(),
+            feature_prefs: HashMap::new(),
+            custom_keybindings: HashMap::new(),
         }
     }
 }

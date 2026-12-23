@@ -1,0 +1,69 @@
+% capitulos/02_matematicas.tex
+\section{Matemáticas: Fórmulas, Matrices y Teoremas}
+
+La potencia tipográfica matemática es la razón principal por la que generaciones de físicos, ingenieros y matemáticos siguen eligiendo \LaTeX.
+
+\begin{itemize}[itemsep=2pt]
+  \item \textbf{En línea:} rodea la expresión con signos dólar: $E = mc^2$, $\alpha + \beta = \gamma$, $x_1^2 + x_2^2 = r^2$.
+  \item \textbf{En bloque numerado:} usa el entorno \texttt{equation} con \verb|\label{...}| para poder citarla después con \verb|\eqref{...}|.
+\end{itemize}
+
+\subsection{Fracciones, integrales, sumatorias y límites}
+
+\begin{equation}
+  \int_{0}^{\infty} e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}
+  \label{eq:gauss}
+\end{equation}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.82\textwidth]{img/curva_gaussiana.png}
+  \caption{Curva gaussiana $f(x) = e^{-x^2}$ con el área sombreada correspondiente a la integral \eqref{eq:gauss}.}
+  \label{fig:gauss}
+\end{figure}
+
+\begin{equation}
+  \sum_{k=1}^{n} k^2 = \frac{n(n + 1)(2n + 1)}{6}
+  \label{eq:suma}
+\end{equation}
+
+\begin{equation}
+  \lim_{x \to 0} \frac{\sin x}{x} = 1, \qquad
+  \frac{\partial^2 u}{\partial t^2} = c^2 \nabla^2 u
+  \label{eq:lim}
+\end{equation}
+
+\subsection{Matrices, vectores y funciones por tramos}
+
+\begin{equation}
+  A = \begin{pmatrix}
+    1 & 0 & -2 \\
+    3 & 1 &  4 \\
+    0 & 5 &  1
+  \end{pmatrix}, \qquad
+  \det(A) = -19, \qquad
+  \vec{v} = \begin{pmatrix} x \\ y \\ z \end{pmatrix}
+\end{equation}
+
+\begin{equation}
+  f(x) = \begin{cases}
+    x^2 & \text{si } x \ge 0, \\
+    -x  & \text{si } x < 0.
+  \end{cases}
+  \label{eq:casos}
+\end{equation}
+
+\subsection{Ecuaciones alineadas con \texttt{align}}
+
+Usa \verb|&| para alinear el signo \texttt{=} y \verb|\\| para cambiar de renglón:
+
+\begin{align}
+  (a + b)^2 &= (a + b)(a + b) \nonumber \\
+            &= a^2 + 2ab + b^2
+\end{align}
+
+\teorema{Identidad de Euler}{%
+  Para todo número complejo se cumple que $e^{i\pi} + 1 = 0$, relacionando las cinco constantes fundamentales de las matemáticas.
+}
+
+Puedes referenciar cualquier ecuación numerada desde cualquier capítulo: la integral gaussiana está en \eqref{eq:gauss} y graficada en la Figura~\ref{fig:gauss}; la suma de cuadrados en \eqref{eq:suma} y la función por tramos en \eqref{eq:casos}.

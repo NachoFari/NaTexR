@@ -1,0 +1,222 @@
+% ============================================================================
+% config/estilo.sty — Tema visual, colores y componentes reutilizables
+% Compatible con Tectonic (XeTeX) y TinyTeX (pdfLaTeX)
+% ============================================================================
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{config/estilo}[2026/01/01 Estilo de Guia LaTeX NaTexR]
+
+% Codificacion y fuentes seguras en ambos motores
+\RequirePackage[utf8]{inputenc}
+\RequirePackage[T1]{fontenc}
+\RequirePackage{lmodern}
+
+% Margenes y tipografia
+\RequirePackage[a4paper,left=2cm,right=2cm,top=2.1cm,bottom=2cm,headheight=14pt]{geometry}
+\RequirePackage{microtype}
+\RequirePackage{parskip}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+
+% Matematicas
+\RequirePackage{amsmath}
+\RequirePackage{amssymb}
+\RequirePackage{amsthm}
+\RequirePackage{mathtools}
+
+% Imagenes, tablas y columnas
+\RequirePackage{graphicx}
+\RequirePackage{booktabs}
+\RequirePackage{multirow}
+\RequirePackage{array}
+\RequirePackage{multicol}
+\RequirePackage{float}
+\RequirePackage{enumitem}
+\RequirePackage{caption}
+\captionsetup{font=small,labelfont=bf}
+
+% Colores NaTexR (identicos al tutorial de Typst)
+\RequirePackage[table]{xcolor}
+\definecolor{natexAccent}{HTML}{FF6B35}
+\definecolor{natexAccentDark}{HTML}{C2410C}
+\definecolor{natexAccentBg}{HTML}{FFF7ED}
+\definecolor{natexAccentBorder}{HTML}{FED7AA}
+
+\definecolor{natexInfo}{HTML}{0284C7}
+\definecolor{natexInfoDark}{HTML}{0369A1}
+\definecolor{natexInfoBg}{HTML}{F0F9FF}
+\definecolor{natexInfoBorder}{HTML}{BAE6FD}
+
+\definecolor{natexOk}{HTML}{059669}
+\definecolor{natexOkDark}{HTML}{047857}
+\definecolor{natexOkBg}{HTML}{ECFDF5}
+\definecolor{natexOkBorder}{HTML}{A7F3D0}
+
+\definecolor{natexThm}{HTML}{6D28D9}
+\definecolor{natexThmBg}{HTML}{F5F3FF}
+\definecolor{natexThmBorder}{HTML}{DDD6FE}
+
+\definecolor{natexCodeBg}{HTML}{F8FAFC}
+\definecolor{natexCodeBorder}{HTML}{CBD5E1}
+\definecolor{natexLatexBg}{HTML}{FEF2F2}
+\definecolor{natexLatexBorder}{HTML}{FECACA}
+\definecolor{natexLatexTxt}{HTML}{B91C1C}
+\definecolor{natexTypBg}{HTML}{ECFEFF}
+\definecolor{natexTypBorder}{HTML}{A5F3FC}
+\definecolor{natexTypTxt}{HTML}{0E7490}
+\definecolor{natexDark}{HTML}{111827}
+\definecolor{natexMuted}{HTML}{64748B}
+
+% Etiquetas en espanol (sin requerir babel spanish.ldf en TinyTeX)
+\renewcommand{\contentsname}{Índice de contenidos}
+\renewcommand{\listfigurename}{Índice de figuras}
+\renewcommand{\listtablename}{Índice de tablas}
+\renewcommand{\figurename}{Figura}
+\renewcommand{\tablename}{Tabla}
+\renewcommand{\refname}{Referencias}
+
+% Bloques de codigo con resaltado
+\RequirePackage{listings}
+\lstdefinestyle{natexstyle}{
+  backgroundcolor=\color{natexCodeBg},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{natexInfoDark}\bfseries,
+  commentstyle=\color{natexMuted}\itshape,
+  stringstyle=\color{natexOkDark},
+  frame=single,
+  rulecolor=\color{natexCodeBorder},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  aboveskip=8pt,
+  belowskip=8pt,
+  xleftmargin=4pt,
+  xrightmargin=4pt,
+  framesep=6pt,
+  literate=
+    {á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+    {Á}{{\'A}}1 {É}{{\'E}}1 {Í}{{\'I}}1 {Ó}{{\'O}}1 {Ú}{{\'U}}1
+    {ñ}{{\~n}}1 {Ñ}{{\~N}}1 {¿}{{?`}}1 {¡}{{!`}}1
+}
+\lstset{style=natexstyle}
+
+% Titulos con linea de acento (similar a Typst)
+\RequirePackage{titlesec}
+\titleformat{\section}
+  {\Large\bfseries\color{natexAccentDark}}
+  {\thesection}{0.6em}{}
+  [\vspace{-4pt}{\color{natexAccent!55}\titlerule[1pt]}]
+\titlespacing*{\section}{0pt}{16pt}{8pt}
+
+\titleformat{\subsection}
+  {\large\bfseries\color{natexDark}}
+  {\thesubsection}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{12pt}{5pt}
+
+% Encabezados y pies de pagina
+\RequirePackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{natexMuted}Guía Completa de \LaTeX}
+\fancyhead[R]{\small\color{natexMuted}NaTexR · Manual Interactivo Multi-Archivo}
+\fancyfoot[L]{\small\color{natexMuted}Hecho en NaTexR con \LaTeX}
+\fancyfoot[R]{\small\color{natexMuted}Página \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{natexCodeBorder}\leaders\hrule height \headrulewidth\hfill}}
+\renewcommand{\footrule}{\hbox to\headwidth{\color{natexCodeBorder}\leaders\hrule height \footrulewidth\hfill}}
+
+% Hipervinculos (cargar al final)
+\RequirePackage{hyperref}
+
+% --- Cajas reutilizables ligeras (sin dependencias pesadas) ---
+\newcommand{\cajalateral}[5]{% #1=borde #2=fondo #3=tituloColor #4=titulo #5=cuerpo
+  \par\vspace{7pt}\noindent
+  \setlength{\fboxsep}{0pt}%
+  \fcolorbox{#1}{#2}{%
+    \begin{minipage}{\dimexpr\linewidth-2\fboxrule\relax}%
+      \hbox{\color{#1}\vrule width 3.2pt\hspace{9pt}%
+      \parbox{\dimexpr\linewidth-22pt\relax}{%
+        \vspace{7pt}%
+        {\bfseries\color{#3}#4}\par\vspace{2pt}%
+        #5%
+        \vspace{7pt}%
+      }}%
+    \end{minipage}%
+  }\par\vspace{7pt}%
+}
+
+\newcommand{\nota}[2]{%
+  \cajalateral{natexInfo}{natexInfoBg}{natexInfoDark}{#1}{#2}%
+}
+
+\newcommand{\tip}[2]{%
+  \cajalateral{natexOk}{natexOkBg}{natexOkDark}{#1}{#2}%
+}
+
+\newcommand{\teorema}[2]{%
+  \cajalateral{natexThm}{natexThmBg}{natexThm}{Teorema (#1).}{\itshape #2}%
+}
+
+% Fecha numerica limpia independiente del idioma del sistema
+\newcommand{\fechaguia}{\ifnum\day<10 0\fi\the\day/\ifnum\month<10 0\fi\the\month/\the\year}
+
+% Tarjeta comparativa compacta (sin/con paquete o LaTeX vs Typst)
+\newcommand{\eqcard}[2]{%
+  \par\vspace{5pt}\noindent
+  \begin{minipage}[t]{0.485\linewidth}%
+    \setlength{\fboxsep}{6pt}%
+    \fcolorbox{natexLatexBorder}{natexLatexBg}{%
+      \begin{minipage}{\dimexpr\linewidth-12pt-2\fboxrule\relax}%
+        {\scriptsize\bfseries\color{natexLatexTxt}ENTRADA / LATEX}\par\vspace{2pt}%
+        \small\ttfamily #1%
+      \end{minipage}%
+    }%
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.485\linewidth}%
+    \setlength{\fboxsep}{6pt}%
+    \fcolorbox{natexTypBorder}{natexTypBg}{%
+      \begin{minipage}{\dimexpr\linewidth-12pt-2\fboxrule\relax}%
+        {\scriptsize\bfseries\color{natexTypTxt}EQUIVALENTE / TYPST}\par\vspace{2pt}%
+        \small\ttfamily #2%
+      \end{minipage}%
+    }%
+  \end{minipage}\par\vspace{6pt}%
+}
+
+% Portada limpia y moderna
+\newcommand{\PortadaGuia}[4]{%
+  \begin{titlepage}
+    \centering
+    \vspace*{2.2cm}
+    \setlength{\fboxsep}{6pt}%
+    \fcolorbox{natexAccent}{natexAccent!14}{%
+      {\footnotesize\bfseries\color{natexAccentDark}\MakeUppercase{#4}}%
+    }
+    \vspace{0.8cm}
+
+    {\fontsize{28}{34}\selectfont\bfseries\color{natexDark} #1 \par}
+    \vspace{0.4cm}
+    {\large\color{natexMuted} #2 \par}
+    \vspace{1.0cm}
+    {\color{natexAccent}\rule{0.40\textwidth}{2pt}\par}
+    \vspace{1.0cm}
+    {\large\bfseries #3 \par}
+    \vspace{4pt}
+    {\normalsize\color{natexMuted} \fechaguia \par}
+    \vspace{1.8cm}
+
+    \begin{minipage}{0.84\textwidth}
+      \cajalateral{natexAccent}{natexAccentBg}{natexAccentDark}{Cómo sacar el máximo provecho en NaTexR:}{%
+        \begin{enumerate}[leftmargin=1.4em,itemsep=2pt,topsep=2pt]
+          \item Activa el modo \textbf{Vivo} arriba del visor derecho para compilar automáticamente.
+          \item Explora los archivos del proyecto (\texttt{config/}, \texttt{capitulos/}, \texttt{anexos/}, \texttt{img/}).
+          \item Edita cualquier capítulo: NaTexR detecta \texttt{main.tex} y recompila todo el PDF.
+          \item Haz \textbf{doble clic} sobre el PDF para saltar a la línea exacta del código (Sync\TeX).
+        \end{enumerate}
+      }
+    \end{minipage}
+    \vfill
+    {\small\color{natexMuted} Compatible con \textbf{Tectonic} y \textbf{Tiny\TeX{} (pdf\LaTeX)} \par}
+  \end{titlepage}
+}

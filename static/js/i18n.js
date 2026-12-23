@@ -52,6 +52,31 @@ const i18n = {
         item_theme_light: "Modo Claro",
         item_config: "Personalización y Clave IA...",
         item_replay_splash: "Ver Animación de Inicio",
+        aria_created_by: "Creado por NachoFari",
+        aria_main_view: "Vista principal",
+        aria_ai_assistant: "Asistente IA",
+        aria_open_files: "Archivos abiertos",
+        aria_pdf_current_page: "Página actual",
+        aria_quick_links: "Accesos rápidos",
+        aria_project_filters: "Filtros de proyectos",
+        aria_filter_engine: "Filtrar por motor",
+        aria_filter_tags: "Filtrar por etiquetas",
+        aria_doc_preview: "Vista previa del documento",
+        aria_history_view_mode: "Modo de vista del historial",
+        title_go_editor: "Ir al Editor LaTeX",
+        title_engine_pill: "Motor de compilación del proyecto",
+        compiler_select_title: "Compilador LaTeX — Pasa el mouse sobre cada opción para ver la diferencia",
+        compiler_opt_auto_title: "Auto: elige pdfLaTeX si está instalado y el documento usa inputenc/fontenc/minted; si no, usa Tectonic (recomendado)",
+        compiler_opt_tectonic_title: "Tectonic (incluido): cero instalación, descarga paquetes solo y compila rápido. Basado en XeTeX.",
+        compiler_opt_pdflatex_title: "pdfLaTeX (TeX Live / MiKTeX): motor clásico por defecto de Overleaf. Máxima compatibilidad con paquetes antiguos e inputenc/fontenc.",
+        compiler_opt_xelatex_title: "XeLaTeX (TeX Live / MiKTeX): soporte nativo de Unicode y fuentes del sistema (fontspec), ideal para idiomas y tipografías modernas.",
+        compiler_opt_lualatex_title: "LuaLaTeX (TeX Live / MiKTeX): como XeLaTeX con soporte Unicode/fontspec más scripting en Lua y microtype completo.",
+        title_dock_preview: "Reacoplar vista previa en esta ventana",
+        btn_dock_preview: "Reacoplar",
+        title_live_preview: "Vista previa en vivo al escribir (solo Typst)",
+        title_detach_preview: "Separar vista previa en ventana independiente (2 monitores)",
+        pdf_page_counter_title: "Página actual / Total de páginas",
+        title_custom_color: "Color a medida",
 
         // Barra Superior y Botones Rápidos
         btn_math_short: "Fórmulas",
@@ -75,7 +100,7 @@ const i18n = {
         title_quick_voice: "Transcriptor de voz móvil",
         title_compile: "Compilar documento (Ctrl + S)",
         title_ai: "Abrir Asistente IA NaTex",
-        update_banner_text: "¡Nueva versión de NaTex disponible!",
+        update_banner_text: "¡Nueva versión de NaTexR disponible!",
 
         // Barra Lateral (Sidebar)
         sidebar_files_title: "Archivos",
@@ -187,6 +212,28 @@ const i18n = {
         sort_name_asc: "Nombre (A–Z)",
         sort_name_desc: "Nombre (Z–A)",
         sort_lines_desc: "Más extensos",
+        filter_engine_all: "Todos",
+        filter_engine_all_title: "Mostrar todos los proyectos (LaTeX y Typst)",
+        filter_engine_latex_title: "LaTeX (.tex): estándar académico clásico, compatible con Overleaf, tesis y papers IEEE",
+        filter_engine_typst_title: "Typst (.typ): sintaxis moderna, variables/cálculos y vista previa vectorial SVG en vivo (~19× más rápido)",
+        dash_prev_select: "Selecciona un proyecto",
+        dash_prev_meta_empty: "Haz clic en una fila para previsualizar. Doble clic para abrir.",
+        dash_prev_empty: "Haz clic en un proyecto para ver su vista previa",
+        dash_prev_loading: "Cargando vista previa...",
+        btn_open_in_editor: "Abrir en Editor",
+        title_edit_tags: "Editar etiquetas",
+        new_project_modal_title: "Nuevo Proyecto",
+        new_project_name_label: "Nombre del proyecto",
+        new_project_engine_label: "Motor de composición",
+        new_project_template_label: "Plantilla inicial (opcional)",
+        new_proj_latex_title: "LaTeX (.tex): estándar académico y científico, compatible con proyectos .zip de Overleaf, BibTeX y motores Tectonic / pdfLaTeX / XeLaTeX / LuaLaTeX",
+        new_proj_latex_desc: "Académico / Overleaf compatible",
+        new_proj_typst_title: "Typst (.typ): alternativa moderna y ~19× más rápida con variables/cálculos programables y vista previa vectorial SVG en vivo",
+        new_proj_typst_desc: "Instantáneo / Moderno",
+        new_proj_tpl_blank: "En blanco (Documento mínimo)",
+        badge_classic: "Clásico",
+        badge_new: "Nuevo",
+        btn_create_project: "Crear Proyecto",
 
         // Editor Visual de Tablas
         table_builder_title: "Editor Visual de Tablas",
@@ -217,6 +264,9 @@ const i18n = {
         tbl_label_placeholder: "Etiqueta / Label (ej. tab:resultados)",
         tbl_preview_header: "Código LaTeX generado:",
         tbl_paste_hint:"Puedes pegar celdas con Ctrl+V",
+        tbl_syntax_switch_title: "Formato de salida de la tabla",
+        tbl_syntax_latex_title: "Genera código LaTeX (\\begin{table} + \\begin{tabular})",
+        tbl_syntax_typst_title: "Genera código Typst (#figure(table(...))) más limpio y moderno",
 
         // Constructor de Ecuaciones Matemáticas
         math_title: "Constructor de Ecuaciones",
@@ -238,6 +288,9 @@ const i18n = {
         math_formula_code_label: "Código LaTeX de la Ecuación:",
         math_keyboard_hint: "Haz clic en los símbolos arriba o escribe con el teclado",
         math_preview_title: "Vista Previa Visual en Vivo:",
+        math_syntax_switch_title: "Sintaxis de salida",
+        math_syntax_latex_title: "Inserta fórmula en sintaxis LaTeX (ej: \\frac{a}{b}, \\int_a^b)",
+        math_syntax_typst_title: "Convierte e inserta la fórmula en sintaxis Typst (ej: (a)/(b), integral_a^b)",
 
         // Sesión Colaborativa P2P
         share_modal_title: "Sesión Colaborativa P2P...",
@@ -261,6 +314,10 @@ const i18n = {
         templates_builtin: "Plantillas Integradas",
         templates_custom: "Mis Plantillas Personalizadas",
         templates_empty: "Aún no has guardado plantillas propias.",
+        tpl_filter_all: "Todas",
+        tpl_filter_all_title: "Mostrar plantillas de LaTeX y Typst juntas",
+        tpl_filter_latex_title: "Plantillas clásicas LaTeX (.tex) compatibles con Overleaf",
+        tpl_filter_typst_title: "Plantillas modernas Typst (.typ) con vista previa instantánea (incluye Tutorial)",
         template_choice_title: "Cargar Plantilla",
         template_choice_desc: "Elige cómo deseas incorporar esta plantilla en tu proyecto:",
         template_replace_title: "Reemplazar archivo actual",
@@ -283,7 +340,33 @@ const i18n = {
         settings_title: "Ajustes y Personalización",
         settings_tab_config: "Configuración",
         settings_tab_customization: "Customización",
+        settings_tab_features: "Funciones & Atajos",
         settings_tab_ai: "Clave IA",
+        settings_features_heading: "Funciones & Atajos",
+        settings_features_desc: "Activa o desactiva herramientas del compilador, mejoras del editor y personaliza tus atajos de teclado.",
+        feat_compiler_heading: "Opciones del Compilador",
+        feat_auto_install_title: "Instalar paquetes faltantes en TinyTeX automáticamente (tlmgr)",
+        feat_auto_install_desc: "Detecta errores de archivos .sty/.cls faltantes y ejecuta tlmgr automáticamente antes de reintentar.",
+        feat_auto_bibtex_title: "Ejecutar bibtex y pasadas múltiples automáticas",
+        feat_auto_bibtex_desc: "Actualiza citas, bibliografía, índice y referencias cruzadas (\\ref, \\cite) en un solo clic.",
+        feat_editor_heading: "Funciones del Editor",
+        feat_autocomplete_title: "Autocompletado inteligente (LaTeX y Typst)",
+        feat_autocomplete_desc: "Sugiere comandos, entornos, etiquetas y citas mientras escribes.",
+        feat_squiggles_title: "Subrayado rojo de errores en línea",
+        feat_squiggles_desc: "Marca directamente en el editor las líneas con errores o advertencias del compilador.",
+        feat_snippets_title: "Snippets con Tab y auto-cierre ($, (), [], {})",
+        feat_snippets_desc: "Cierra delimitadores automáticamente y expande plantillas rápidas con la tecla Tab.",
+        feat_clipboard_img_title: "Pegar imágenes desde el portapapeles (Ctrl + V)",
+        feat_clipboard_img_desc: "Guarda capturas pegadas en el proyecto e inserta el bloque de figura listo.",
+        feat_palette_title: "Paleta de comandos (Ctrl + K)",
+        feat_palette_desc: "Acceso rápido a acciones, modales, compilación y archivos desde el teclado.",
+        feat_global_search_title: "Búsqueda global en el proyecto (Ctrl + Shift + F)",
+        feat_global_search_desc: "Encuentra texto en todos los archivos .tex, .typ y .bib del proyecto actual.",
+        feat_shortcuts_heading: "Atajos de Teclado Personalizados",
+        feat_shortcuts_desc: "Haz clic en Cambiar y pulsa la nueva combinación. Esc cancela, Retroceso restaura el valor por defecto.",
+        btn_reset_shortcuts: "Restaurar por defecto",
+        btn_whats_new: "Novedades de esta versión",
+        ai_panel_voice_only_gemini: "<em>El Dictáfono de voz a PDF solo está disponible con la API gratuita de <a href=\"https://aistudio.google.com/app/apikey\" target=\"_blank\" style=\"color:var(--fox-orange); text-decoration:underline;\">Google Gemini</a>.</em>",
         settings_config_heading:"Configuración General",
         settings_config_desc: "Ajusta el idioma de la interfaz, el comportamiento del editor de código y las actualizaciones del programa.",
         settings_custom_heading:"Customización y Temas Pixel Art",
@@ -292,7 +375,6 @@ const i18n = {
         settings_ai_desc: "Configura tu proveedor de Inteligencia Artificial preferido para el Asistente LaTeX y el Transcriptor de Voz.",
         settings_splash_title: "Animación de Inicio (Intro):",
         settings_splash_desc: "Vuelve a reproducir la animación de presentación con el tema activo.",
-        item_replay_splash: "Ver Animación de Inicio",
         settings_wrap_title: "Ajuste de texto al recuadro:",
         settings_wrap_desc: "Ajusta las líneas largas al ancho del editor (como Overleaf) sin que se salgan.",
         settings_theme_effects_title:"Efectos de Ambiente",
@@ -325,7 +407,7 @@ const i18n = {
         custom_hint: "Compatible con Ollama, LM Studio, vLLM y proxies locales OpenAI.",
         ai_voice_warning_title: "Aviso sobre el Transcriptor:",
         ai_voice_warning_desc: "La función de transcribir clases con micrófono requiere la API de Google Gemini (procesamiento directo de audio). Las demás APIs funcionan para el chat y asistencia de LaTeX.",
-        updates_title: "Actualizaciones de NaTex:",
+        updates_title: "Actualizaciones de NaTexR:",
         updates_current_ver: "Versión instalada:",
         btn_check_updates: "Comprobar Actualizaciones",
         btn_save_settings: "Guardar Ajustes",
@@ -344,6 +426,7 @@ const i18n = {
         voice_direct_link_label: "Enlace directo al transcriptor:",
         btn_toggle_tunnel: "Activar Túnel Cloudflare (Fuera de Wi-Fi)",
         btn_open_dictaphone_here: "Abrir Transcriptor Aquí",
+        voice_rec_note: "<strong style=\"color: var(--text-main);\">Recomendación de grabación:</strong> Ideal para clases de 15 a 60 minutos. Puedes grabar en directo con el micrófono o subir archivos (.mp3, .m4a, .wav).",
 
         // Diálogos Personalizados (Prompt & Confirm)
         prompt_new_item: "Nuevo Elemento",
@@ -360,6 +443,18 @@ const i18n = {
         history_preview_prompt: "Selecciona una versión para previsualizar",
         history_btn_restore: "Restaurar esta versión",
         history_preview_placeholder: "El código de la versión seleccionada aparecerá aquí...",
+        history_view_code: "Código",
+        history_view_diff: "Diferencias (Diff)",
+        upd_modal_title: "Nueva actualización disponible",
+        upd_installed_ver_title: "Versión instalada",
+        upd_new_ver_title: "Nueva versión",
+        upd_preparing_download: "Preparando descarga...",
+        upd_go_github_releases: "Ir a GitHub Releases",
+        upd_btn_later: "Más tarde",
+        upd_btn_install_now: "Actualizar ahora (1 clic)",
+        whats_new_title: "¡Actualizado! Esto es lo nuevo",
+        whats_new_hero_text: "<strong>NaTexR está listo para usar.</strong> Estas son las principales mejoras incluidas en esta versión.",
+        whats_new_got_it: "Entendido",
 
         // Estado Desconectado del Host
         banner_host_disconnected_text: "<strong>Desconectado del anfitrión:</strong> NaTex Studio fue cerrado por el host. Tus cambios locales no se guardarán en el servidor.",
@@ -467,6 +562,31 @@ const i18n = {
         item_theme_light: "Light Mode",
         item_config: "Customization & AI Key...",
         item_replay_splash: "Replay Startup Animation",
+        aria_created_by: "Created by NachoFari",
+        aria_main_view: "Main view",
+        aria_ai_assistant: "AI Assistant",
+        aria_open_files: "Open files",
+        aria_pdf_current_page: "Current page",
+        aria_quick_links: "Quick links",
+        aria_project_filters: "Project filters",
+        aria_filter_engine: "Filter by engine",
+        aria_filter_tags: "Filter by tags",
+        aria_doc_preview: "Document preview",
+        aria_history_view_mode: "History view mode",
+        title_go_editor: "Go to LaTeX Editor",
+        title_engine_pill: "Project compilation engine",
+        compiler_select_title: "LaTeX Compiler — Hover over each option to see the difference",
+        compiler_opt_auto_title: "Auto: chooses pdfLaTeX if installed and the document uses inputenc/fontenc/minted; otherwise uses Tectonic (recommended)",
+        compiler_opt_tectonic_title: "Tectonic (bundled): zero setup, auto-downloads packages, and compiles fast. Based on XeTeX.",
+        compiler_opt_pdflatex_title: "pdfLaTeX (TeX Live / MiKTeX): classic Overleaf default engine. Maximum compatibility with legacy packages and inputenc/fontenc.",
+        compiler_opt_xelatex_title: "XeLaTeX (TeX Live / MiKTeX): native Unicode and system font (fontspec) support, ideal for multilingual and modern typography.",
+        compiler_opt_lualatex_title: "LuaLaTeX (TeX Live / MiKTeX): like XeLaTeX with Unicode/fontspec support plus Lua scripting and full microtype.",
+        title_dock_preview: "Dock preview back into this window",
+        btn_dock_preview: "Dock",
+        title_live_preview: "Live preview as you type (Typst only)",
+        title_detach_preview: "Pop out preview into a separate window (2 monitors)",
+        pdf_page_counter_title: "Current page / Total pages",
+        title_custom_color: "Custom color",
 
         // Top Bar & Quick Actions
         btn_math_short: "Formulas",
@@ -490,7 +610,7 @@ const i18n = {
         title_quick_voice: "Mobile voice dictation",
         title_compile: "Compile document (Ctrl + S)",
         title_ai: "Open NaTex AI Assistant",
-        update_banner_text: "A new version of NaTex is available!",
+        update_banner_text: "A new version of NaTexR is available!",
 
         // Sidebar
         sidebar_files_title: "Files",
@@ -602,6 +722,28 @@ const i18n = {
         sort_name_asc: "Name (A–Z)",
         sort_name_desc: "Name (Z–A)",
         sort_lines_desc: "Longest",
+        filter_engine_all: "All",
+        filter_engine_all_title: "Show all projects (LaTeX and Typst)",
+        filter_engine_latex_title: "LaTeX (.tex): classic academic standard, compatible with Overleaf, theses, and IEEE papers",
+        filter_engine_typst_title: "Typst (.typ): modern syntax, variables/scripting, and live SVG vector preview (~19× faster)",
+        dash_prev_select: "Select a project",
+        dash_prev_meta_empty: "Click a row to preview. Double-click to open.",
+        dash_prev_empty: "Click a project to preview it here",
+        dash_prev_loading: "Loading preview...",
+        btn_open_in_editor: "Open in Editor",
+        title_edit_tags: "Edit tags",
+        new_project_modal_title: "New Project",
+        new_project_name_label: "Project name",
+        new_project_engine_label: "Typesetting engine",
+        new_project_template_label: "Starter template (optional)",
+        new_proj_latex_title: "LaTeX (.tex): academic and scientific standard, compatible with Overleaf .zip projects, BibTeX, and Tectonic / pdfLaTeX / XeLaTeX / LuaLaTeX",
+        new_proj_latex_desc: "Academic / Overleaf compatible",
+        new_proj_typst_title: "Typst (.typ): modern and ~19× faster alternative with programmable variables/calculations and live SVG vector preview",
+        new_proj_typst_desc: "Instant / Modern",
+        new_proj_tpl_blank: "Blank (Minimal document)",
+        badge_classic: "Classic",
+        badge_new: "New",
+        btn_create_project: "Create Project",
 
         // Visual Table Studio
         table_builder_title: "Visual Table Studio",
@@ -632,6 +774,9 @@ const i18n = {
         tbl_label_placeholder: "Label (e.g. tab:results)",
         tbl_preview_header: "Generated LaTeX Code:",
         tbl_paste_hint:"You can paste spreadsheet cells directly with Ctrl+V",
+        tbl_syntax_switch_title: "Table output format",
+        tbl_syntax_latex_title: "Generates LaTeX code (\\begin{table} + \\begin{tabular})",
+        tbl_syntax_typst_title: "Generates cleaner, modern Typst code (#figure(table(...)))",
 
         // Math Equation Builder
         math_title: "Equation Builder",
@@ -653,6 +798,9 @@ const i18n = {
         math_formula_code_label: "LaTeX Equation Code:",
         math_keyboard_hint: "Click symbols above or type with your keyboard",
         math_preview_title: "Live Visual Preview:",
+        math_syntax_switch_title: "Output syntax",
+        math_syntax_latex_title: "Inserts formula in LaTeX syntax (e.g. \\frac{a}{b}, \\int_a^b)",
+        math_syntax_typst_title: "Converts and inserts formula in Typst syntax (e.g. (a)/(b), integral_a^b)",
 
         // P2P Collaborative Session
         share_modal_title: "P2P Collaborative Session...",
@@ -676,6 +824,10 @@ const i18n = {
         templates_builtin: "Built-in Templates",
         templates_custom: "My Custom Templates",
         templates_empty: "You haven't saved any custom templates yet.",
+        tpl_filter_all: "All",
+        tpl_filter_all_title: "Show LaTeX and Typst templates together",
+        tpl_filter_latex_title: "Classic LaTeX (.tex) templates compatible with Overleaf",
+        tpl_filter_typst_title: "Modern Typst (.typ) templates with instant preview (includes Tutorial)",
         template_choice_title: "Load Template",
         template_choice_desc: "Choose how you want to load this template into your project:",
         template_replace_title: "Replace current file",
@@ -698,7 +850,33 @@ const i18n = {
         settings_title: "Settings & Customization",
         settings_tab_config: "General Settings",
         settings_tab_customization: "Customization",
+        settings_tab_features: "Features & Shortcuts",
         settings_tab_ai: "AI Keys",
+        settings_features_heading: "Features & Shortcuts",
+        settings_features_desc: "Enable or disable compiler options, editor enhancements, and customize your keyboard shortcuts.",
+        feat_compiler_heading: "Compiler Options",
+        feat_auto_install_title: "Auto-install missing TinyTeX packages (tlmgr)",
+        feat_auto_install_desc: "Detects missing .sty/.cls file errors and automatically runs tlmgr before retrying.",
+        feat_auto_bibtex_title: "Auto-run bibtex and multi-pass compilation",
+        feat_auto_bibtex_desc: "Updates citations, bibliography, table of contents, and cross-references (\\ref, \\cite) in one click.",
+        feat_editor_heading: "Editor Features",
+        feat_autocomplete_title: "Smart autocomplete (LaTeX & Typst)",
+        feat_autocomplete_desc: "Suggests commands, environments, labels, and citations as you type.",
+        feat_squiggles_title: "Inline red error squiggles",
+        feat_squiggles_desc: "Highlights lines with compiler errors or warnings directly in the editor.",
+        feat_snippets_title: "Tab snippets & auto-pair ($, (), [], {})",
+        feat_snippets_desc: "Automatically closes delimiters and expands quick templates with the Tab key.",
+        feat_clipboard_img_title: "Paste images from clipboard (Ctrl + V)",
+        feat_clipboard_img_desc: "Saves pasted screenshots into the project and inserts a ready-to-use figure block.",
+        feat_palette_title: "Command palette (Ctrl + K)",
+        feat_palette_desc: "Quick keyboard access to actions, modals, compiling, and project files.",
+        feat_global_search_title: "Global project search (Ctrl + Shift + F)",
+        feat_global_search_desc: "Finds text across all .tex, .typ, and .bib files in the current project.",
+        feat_shortcuts_heading: "Custom Keyboard Shortcuts",
+        feat_shortcuts_desc: "Click Change and press a new key combination. Esc cancels, Backspace restores default.",
+        btn_reset_shortcuts: "Reset defaults",
+        btn_whats_new: "What's New in This Version",
+        ai_panel_voice_only_gemini: "<em>Voice-to-PDF Dictation is only available with the free <a href=\"https://aistudio.google.com/app/apikey\" target=\"_blank\" style=\"color:var(--fox-orange); text-decoration:underline;\">Google Gemini</a> API.</em>",
         settings_config_heading:"General Settings",
         settings_config_desc: "Configure interface language, code editor behavior, and software updates.",
         settings_custom_heading:"Customization & Pixel Art Themes",
@@ -707,7 +885,6 @@ const i18n = {
         settings_ai_desc: "Configure your preferred Artificial Intelligence provider for the LaTeX Assistant and Voice Dictation.",
         settings_splash_title: "Startup Animation (Intro):",
         settings_splash_desc: "Replay the startup intro animation with the active theme.",
-        item_replay_splash: "Replay Startup Animation",
         settings_wrap_title: "Wrap text to box (Word Wrap):",
         settings_wrap_desc: "Wrap long lines to editor width (like Overleaf) preventing overflow.",
         settings_theme_effects_title:"Ambient Effects",
@@ -740,7 +917,7 @@ const i18n = {
         custom_hint: "Compatible with Ollama, LM Studio, vLLM, and OpenAI-compatible local servers.",
         ai_voice_warning_title: "Notice regarding Voice Dictation:",
         ai_voice_warning_desc: "The microphone recording and lecture summary feature requires Google Gemini (native multimodal audio processing). Other providers work for AI chat and LaTeX assistance.",
-        updates_title: "NaTex Updates:",
+        updates_title: "NaTexR Updates:",
         updates_current_ver: "Installed version:",
         btn_check_updates: "Check for Updates",
         btn_save_settings: "Save Settings",
@@ -759,6 +936,7 @@ const i18n = {
         voice_direct_link_label: "Direct dictaphone link:",
         btn_toggle_tunnel: "Enable Cloudflare Tunnel (Outside Wi-Fi)",
         btn_open_dictaphone_here: "Open Voice Dictation Here",
+        voice_rec_note: "<strong style=\"color: var(--text-main);\">Recording tip:</strong> Ideal for 15–60 minute lectures. Record live with your microphone or upload audio files (.mp3, .m4a, .wav).",
 
         // Custom Dialogs (Prompt & Confirm)
         prompt_new_item: "New Item",
@@ -775,6 +953,18 @@ const i18n = {
         history_preview_prompt: "Select a version to preview",
         history_btn_restore: "Restore this version",
         history_preview_placeholder: "The selected version's code will appear here...",
+        history_view_code: "Code",
+        history_view_diff: "Diff",
+        upd_modal_title: "New update available",
+        upd_installed_ver_title: "Installed version",
+        upd_new_ver_title: "New version",
+        upd_preparing_download: "Preparing download...",
+        upd_go_github_releases: "Go to GitHub Releases",
+        upd_btn_later: "Later",
+        upd_btn_install_now: "Update now (1-click)",
+        whats_new_title: "Updated! What's New",
+        whats_new_hero_text: "<strong>NaTexR is ready to use.</strong> Here are the main improvements included in this version.",
+        whats_new_got_it: "Got it",
 
         // Host Disconnected State
         banner_host_disconnected_text: "<strong>Disconnected from host:</strong> NaTex Studio was closed by the host. Local changes will not be saved on the server.",
@@ -834,9 +1024,11 @@ const i18n = {
 };
 
 function applyLanguage(lang) {
-    currentLanguage = lang;
-    localStorage.setItem('natex_language', lang);
-    const dict = i18n[lang] || i18n.es;
+    currentLanguage = lang === 'en' ? 'en' : 'es';
+    window.currentLanguage = currentLanguage;
+    localStorage.setItem('natex_language', currentLanguage);
+    document.documentElement.lang = currentLanguage;
+    const dict = i18n[currentLanguage] || i18n.es;
     document.querySelectorAll('[data-i18n]').forEach(el => {
         const key = el.getAttribute('data-i18n');
         if (dict[key]) {
@@ -859,11 +1051,27 @@ function applyLanguage(lang) {
             el.title = dict[key];
         }
     });
+    document.querySelectorAll('[data-i18n-aria]').forEach(el => {
+        const key = el.getAttribute('data-i18n-aria');
+        if (dict[key]) {
+            el.setAttribute('aria-label', dict[key]);
+        }
+    });
     const btnEs = document.getElementById('btnLangEs');
     const btnEn = document.getElementById('btnLangEn');
     if (btnEs && btnEn) {
-        btnEs.classList.toggle('active', lang === 'es');
-        btnEn.classList.toggle('active', lang === 'en');
+        btnEs.classList.toggle('active', currentLanguage === 'es');
+        btnEn.classList.toggle('active', currentLanguage === 'en');
+    }
+    const statusEl = document.getElementById('editorStatus');
+    if (statusEl) {
+        const txt = (statusEl.textContent || '').trim();
+        if (txt === 'Guardado automático' || txt === 'Auto-saved' || txt === 'Guardado automatico') {
+            const checkIcon = typeof window.natexIcon === 'function' ? window.natexIcon('check', 12, 'nx-icon-ok') : '';
+            statusEl.innerHTML = `<span data-i18n="status_auto_saved">${dict.status_auto_saved}</span> ${checkIcon}`;
+        } else if (txt === 'Guardando...' || txt === 'Saving...') {
+            statusEl.textContent = dict.status_saving;
+        }
     }
     if (typeof renderThemeSelectorGrid === 'function') {
         renderThemeSelectorGrid(typeof currentTheme !== 'undefined' ? currentTheme : 'fox');
@@ -877,8 +1085,48 @@ function applyLanguage(lang) {
     if (typeof window.syncThemeEffectsFrequencyUI === 'function') {
         window.syncThemeEffectsFrequencyUI();
     }
-    if (typeof window.updateEngineDependentUI === 'function') {
+    if (typeof updateLivePreviewUI === 'function') {
+        updateLivePreviewUI();
+    }
+    if (typeof updateEnginePillUI === 'function') {
+        updateEnginePillUI();
+    } else if (typeof window.updateEngineDependentUI === 'function') {
         window.updateEngineDependentUI();
+    }
+    if (typeof renderDashboardProjects === 'function' && Array.isArray(window.dashboardCachedProjects)) {
+        renderDashboardProjects(window.dashboardCachedProjects);
+    }
+    if (typeof window.renderTemplatesModalLists === 'function') {
+        window.renderTemplatesModalLists();
+    }
+    const tagsModal = document.getElementById('modalProjectTags');
+    if (tagsModal && !tagsModal.classList.contains('hidden') && typeof window.renderProjectTagsModal === 'function') {
+        window.renderProjectTagsModal();
+    }
+    const newProjModal = document.getElementById('modalNewProject');
+    if (newProjModal && !newProjModal.classList.contains('hidden') && typeof window.populateNewProjectTemplates === 'function') {
+        const activeCard = document.querySelector('#newProjectEngineCards .engine-choice-card.active');
+        const eng = activeCard ? (activeCard.getAttribute('data-engine') || 'latex') : 'latex';
+        window.populateNewProjectTemplates(eng);
+    }
+    if (typeof window.refreshSettingsFeaturesLanguage === 'function') {
+        window.refreshSettingsFeaturesLanguage();
+    }
+    if (typeof window.refreshEditorProLanguage === 'function') {
+        window.refreshEditorProLanguage();
+    }
+    if (typeof window.refreshUpdaterLanguage === 'function') {
+        window.refreshUpdaterLanguage();
+    }
+    if (typeof parseDocumentOutline === 'function') {
+        parseDocumentOutline(document.getElementById('codeEditor')?.value || '');
+    }
+    if (typeof renderOpenFileTabs === 'function') {
+        renderOpenFileTabs();
+    }
+    const selAi = document.getElementById('selectAiProvider');
+    if (selAi && typeof updateAiProviderPanels === 'function') {
+        updateAiProviderPanels(selAi.value);
     }
     if (typeof window.hydrateIcons === 'function') {
         window.hydrateIcons(document);

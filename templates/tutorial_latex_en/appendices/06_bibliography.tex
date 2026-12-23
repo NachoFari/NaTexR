@@ -1,0 +1,17 @@
+% appendices/06_bibliography.tex
+\section{Bibliography and Citations with Bib\TeX}
+
+One of \LaTeX's greatest strengths is automatic reference management using \texttt{.bib} files. Simply add an entry to \texttt{appendices/references.bib} and cite it with \verb|\cite{key}|:
+
+\begin{itemize}[itemsep=3pt]
+  \item The original \TeX{} system was created by Donald Knuth~\cite{knuth1984}.
+  \item The classic \LaTeX{} manual was written by Leslie Lamport~\cite{lamport1994}.
+  \item For a modern programmable approach compatible with Bib\TeX{}, see the Typst thesis~\cite{madje2022}.
+\end{itemize}
+
+\tip{Automatic Citation Builds}{%
+  When using \textbf{Tectonic}, Bib\TeX{} and the required cross-reference passes run automatically. With \textbf{Tiny\TeX{} (pdf\LaTeX)}, run \texttt{pdflatex} $\to$ \texttt{bibtex} $\to$ \texttt{pdflatex} $\to$ \texttt{pdflatex}.
+}
+
+\bibliographystyle{plain}
+\bibliography{appendices/references}

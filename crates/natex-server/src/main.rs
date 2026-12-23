@@ -222,6 +222,8 @@ fn import_cli_path(paths: &AppPaths, arg_path: &str) -> Option<String> {
             engine,
             latex_compiler: LatexCompiler::Auto,
             tags: Vec::new(),
+            auto_resolved_engine: None,
+            auto_probe_count: 0,
         };
         let _ = meta.save(&proj_dir);
 

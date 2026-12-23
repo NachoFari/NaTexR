@@ -1,0 +1,56 @@
+% !TeX root = main.tex
+% ============================================================================
+% COMPLETE LATEX GUIDE FOR STUDENTS AND RESEARCHERS — NaTexR
+% ============================================================================
+% Overleaf-style multi-file project:
+%   - \usepackage{config/style} -> imports colors, boxes, and global layout
+%   - \input{...}               -> inserts the content of each chapter
+%
+% Compatible with both Tectonic (XeTeX) and TinyTeX (pdfLaTeX) out of the box.
+% ============================================================================
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{config/style}
+
+% Cover page metadata
+\newcommand{\GuideTitle}{Complete \LaTeX{} Guide}
+\newcommand{\GuideSubtitle}{Practical multi-file handbook for students and researchers}
+\newcommand{\GuideAuthor}{NaTexR Team}
+\newcommand{\GuideCourse}{NaTexR · Interactive Multi-File Handbook}
+
+\hypersetup{
+  pdftitle={Complete LaTeX Guide — NaTexR},
+  pdfauthor={NaTexR Team},
+  colorlinks=true,
+  linkcolor=natexAccentDark,
+  urlcolor=natexInfo,
+  citecolor=natexOk,
+}
+
+\begin{document}
+
+% --- Clean university-grade cover page ---
+\GuideCover{\GuideTitle}{\GuideSubtitle}{\GuideAuthor}{\GuideCourse}
+
+% --- Automatic tables of contents ---
+\tableofcontents
+\vspace{10pt}
+\listoffigures
+\vspace{10pt}
+\listoftables
+
+\newpage
+
+% --- Main chapters ---
+\input{chapters/01_getting_started}
+\input{chapters/02_mathematics}
+\input{chapters/03_tables_and_figures}
+\input{chapters/04_code_and_layout}
+
+% --- Appendices and bibliography ---
+\newpage
+\input{appendices/05_multi_file}
+\input{appendices/06_bibliography}
+
+\end{document}

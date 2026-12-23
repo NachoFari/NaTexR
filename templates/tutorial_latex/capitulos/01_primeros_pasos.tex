@@ -1,0 +1,55 @@
+% capitulos/01_primeros_pasos.tex
+\section{Primeros Pasos con \LaTeX}
+
+\LaTeX{} es el estándar clásico en universidades y revistas científicas para preparar artículos, tesis e informes con tipografía de alta calidad. Todo documento tiene dos partes muy claras: el \textbf{preámbulo} (antes de \verb|\begin{document}|, donde cargas paquetes y estilos) y el \textbf{cuerpo} (donde escribes el contenido).
+
+\subsection{Jerarquía de secciones y tipografía}
+Los títulos se estructuran con \verb|\section{...}|, \verb|\subsection{...}| y \verb|\subsubsection{...}|. Si deseas un encabezado \emph{sin numerar} (por ejemplo, un Prefacio), añade un asterisco: \verb|\section*{Prefacio}|.
+
+\begin{itemize}[itemsep=3pt]
+  \item Puedes combinar \textbf{negrita} (\verb|\textbf{}|), \textit{cursiva} (\verb|\textit{}|), \underline{subrayado} (\verb|\underline{}|), \textsc{versalitas} (\verb|\textsc{}|) y \texttt{código en línea} (\verb|\texttt{}|).
+  \item Las notas al pie se crean con \verb|\footnote{...}|\footnote{Así de sencillo es agregar una nota al pie en \LaTeX.}.
+  \item Los enlaces funcionan mediante \texttt{hyperref}: \href{https://www.latex-project.org/}{Sitio oficial de \LaTeX}.
+  \item Las listas se anidan naturalmente usando \texttt{enumerate} e \texttt{itemize}:
+  \begin{enumerate}[itemsep=2pt]
+    \item Define el formato de página y paquetes en el preámbulo o archivo \texttt{.sty}.
+    \item Divide el documento en capítulos independientes con \verb|\input{...}|.
+  \end{enumerate}
+\end{itemize}
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    \textbf{Concepto} & \textbf{Comando en \LaTeX} & \textbf{Equivalente en Typst} \\
+    \midrule
+    Sección / subsección & \verb|\section{A}| / \verb|\subsection{B}| & \texttt{= A} / \texttt{== B} \\
+    Negrita / cursiva & \verb|\textbf{a}| / \verb|\textit{a}| & \texttt{*a*} / \texttt{\_a\_} \\
+    Ecuación en bloque & \verb|\begin{equation}...\end{equation}| & \texttt{\$ a + b \$} \\
+    Etiqueta / referencia & \verb|\label{eq:a}| / \verb|\eqref{eq:a}| & \texttt{<eq-a>} / \texttt{@eq-a} \\
+    Cita bibliográfica & \verb|\cite{knuth1984}| & \texttt{@knuth1984} \\
+    Incluir archivo & \verb|\input{cap1.tex}| & \texttt{\#include "cap1.typ"} \\
+    Importar estilo & \verb|\usepackage{config/estilo}| & \texttt{\#import "config/estilo.typ": *} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Resumen rápido de comandos esenciales de \LaTeX{} y su paralelo en Typst.}
+  \label{tab:comandos}
+\end{table}
+
+\nota{Regla de oro para evitar errores en \LaTeX}{%
+  Cada entorno que abres con \texttt{\textbackslash begin\{entorno\}} debe cerrarse exactamente con \texttt{\textbackslash end\{entorno\}}. Además, caracteres como \texttt{\%}, \texttt{\$}, \texttt{\&}, \texttt{\_} y \texttt{\#} tienen significado especial y se escapan con barra invertida (\texttt{\textbackslash \%}, \texttt{\textbackslash \&}, etc.).
+}
+
+\subsection{Comparativa mínima: \LaTeX{} vs Typst}
+
+\eqcard{%
+  \textbackslash documentclass\{article\}\\
+  \textbackslash begin\{document\}\\
+  \textbackslash section\{Hola\}\\
+  Texto en \textbackslash textbf\{negrita\}.\\
+  \textbackslash end\{document\}%
+}{%
+  = Hola\\
+  Texto en *negrita*.%
+}
